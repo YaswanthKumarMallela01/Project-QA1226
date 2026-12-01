@@ -75,7 +75,7 @@ export function App() {
               />
             }
           />
-          <Route path="/recall" element={<RecallPage />} />
+          <Route path="/recall" element={<RecallPage user={user} />} />
           <Route path="/map" element={<MapPage />} />
           <Route path="/notes" element={<NotesPage onNotesChanged={() => void refreshStats()} />} />
           <Route

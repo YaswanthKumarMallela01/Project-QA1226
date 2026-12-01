@@ -32,11 +32,13 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-qa1226}:${POSTGRES_PASSWORD:-qa1226_local_dev_password}@db:5432/${POSTGRES_DB:-qa1226}
       BACKUP_DIR: /app/backups
+      BACKUP_OFFSITE_DIR: ${BACKUP_OFFSITE_DIR:+/app/offsite_backups}
       FRONTEND_DIST_DIR: /app/frontend/dist
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./backups:/app/backups
+      - "${BACKUP_OFFSITE_DIR:-./backups_offsite_disabled}:/app/offsite_backups"
 
 volumes:
   qa1226_pgdata:

@@ -40,6 +40,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
     try {
       try {
         window.sessionStorage.removeItem(`qa1226_capture_session_${user.id}`);
+        window.sessionStorage.removeItem(`qa1226_recall_session_${user.id}`);
       } catch {
         // ignore
       }

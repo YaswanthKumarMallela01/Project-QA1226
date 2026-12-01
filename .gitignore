@@ -27,6 +27,9 @@ test-results/
 
 # Backups, dumps, and database files
 backups/
+backups_offsite/
+backups_offsite_disabled/
+docker-compose.override.yml
 *.bak
 *.enc
 *.dump

@@ -23,24 +23,23 @@ Your notes are personal memories. Project -QA1226 treats **verified backups** as
 
 ## Pointing `BACKUP_OFFSITE_DIR` at Google Drive (Windows / macOS)
 
-To protect against hardware failure, theft, or accidental `docker volume prune`, mirror your encrypted backups into Google Drive:
+To protect against hardware failure, theft, or accidental `docker volume prune`, mirror your encrypted backups into Google Drive using a **real local NTFS/APFS folder** that Docker Desktop can write to:
 
-1. Download and install **Google Drive for Desktop** (`drive.google.com/drive/download`) and sign in with your Google account.
-2. Open File Explorer -> you will see **Google Drive (G:)** (or another drive letter) containing **My Drive**. Create a folder inside it, for example:
-   - `G:\My Drive\Project-QA1226-Backups`
-   *(Note: if you choose "Mirror files" in Google Drive for Desktop preferences, your Drive path may instead be under `C:\Users\<your-username>\My Drive\Project-QA1226-Backups`.)*
-3. Set `BACKUP_OFFSITE_DIR` in `.env` to that exact Windows folder path:
+> **Important Windows + Docker Desktop Note (`G:\My Drive` Stream Mode):**
+> Google Drive's default `G:\My Drive` is a virtual stream filesystem. Host Python scripts (`.\.venv\Scripts\python.exe scripts\backup.py`) can write directly to `G:\My Drive\Project-QA1226-Backups`, **but Docker Desktop's Linux container cannot propagate writes into virtual `G:\`**.
+> For **automatic nightly (02:00 AM) / startup / shutdown Docker backups** to sync to Google Drive automatically, use a real NTFS folder via either method below:
+
+1. **Option A (Recommended — Add a real NTFS folder to Google Drive Sync)**:
+   - Create a local folder such as `D:\AI Gen Projects\Project -QA1226\backups_offsite` (or sync `./backups` itself).
+   - Open **Google Drive for Desktop -> Settings (gear) -> Preferences -> My computer (or My laptop) -> Add folder**, pick that folder, and enable **Sync with Google Drive**.
+2. **Option B (Google Drive Mirror Mode)**:
+   - In **Google Drive for Desktop -> Preferences -> Google Drive**, switch from *Stream files* to **Mirror files** so Google Drive lives on a real NTFS path (e.g. `C:\Users\<your-username>\My Drive\Project-QA1226-Backups`).
+3. Set `BACKUP_OFFSITE_DIR` in `.env` to that folder path (no edits to `docker-compose.yml` needed — Compose automatically reads `BACKUP_OFFSITE_DIR` from `.env` and mounts it at `/app/offsite_backups`):
    ```env
-   BACKUP_OFFSITE_DIR=G:\My Drive\Project-QA1226-Backups
+   BACKUP_OFFSITE_DIR=D:\AI Gen Projects\Project -QA1226\backups_offsite
    ```
-4. If you run the app via `docker compose`, mount that Windows folder into the `app` container in `docker-compose.yml` under `services.app.volumes`:
-   ```yaml
-   volumes:
-     - ./backups:/app/backups
-     - "G:/My Drive/Project-QA1226-Backups:/app/offsite_backups"
-   ```
-   and add `BACKUP_OFFSITE_DIR: /app/offsite_backups` under `services.app.environment`. (Notice forward slashes `/` in the Docker mount path!)
-5. Restart with `docker compose up -d --build` and run `.\.venv\Scripts\python.exe scripts\status.py` (or `docker exec qa1226_app python /app/scripts/status.py`) to confirm `Offsite backup:` shows your folder with no warning.
+   *(If you keep `BACKUP_OFFSITE_DIR=G:\My Drive\Project-QA1226-Backups` in Stream mode, run `.\.venv\Scripts\python.exe scripts\backup.py` on Windows host whenever you want a backup pushed straight into `G:\My Drive`.)*
+4. Restart with `docker compose up -d` and run `.\.venv\Scripts\python.exe scripts\status.py` (and `curl http://localhost:8000/health`) to confirm `"offsite_configured": true`.
 
 ---
 

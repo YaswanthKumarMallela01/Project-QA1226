@@ -134,10 +134,33 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
                 state="visible", timeout=5000
             )
 
-            # Simulating closing the tab and reopening the link in a fresh tab (no sessionStorage) clears Capture view
+            # Return to Recall tab in same session -> active query, result, and Search History pane persist!
+            page.get_by_role("link", name="Recall").click()
+            history_pane = page.get_by_test_id("recall-history")
+            history_pane.wait_for(state="visible", timeout=5000)
+            assert history_pane.locator("li").count() == 2
+            assert "systems and consistency" in history_pane.inner_text()
+            assert "levl of your systms" in history_pane.inner_text()
+            page.locator("blockquote", has_text="Consistency compounds quietly over time.").first.wait_for(
+                state="visible", timeout=5000
+            )
+            # Click earlier search in History pane -> restores its exact result!
+            history_pane.locator("li", has_text="levl of your systms").locator("button").first.click()
+            assert (
+                page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").input_value()
+                == "levl of your systms"
+            )
+            page.locator("blockquote", has_text="You fall to the level of your systems.").first.wait_for(
+                state="visible", timeout=5000
+            )
+
+            # Simulating closing the tab and reopening the link in a fresh tab (no sessionStorage) clears Capture & Recall views
             page2 = context.new_page()
             page2.goto(base_url, wait_until="networkidle")
             assert page2.get_by_text("Captured in this session").count() == 0
+            page2.get_by_role("link", name="Recall").click()
+            page2.get_by_test_id("recall-history").wait_for(state="visible", timeout=5000)
+            assert page2.get_by_test_id("recall-history").locator("li").count() == 0
             page2.close()
 
             # 5. Memory Map & Profile verification

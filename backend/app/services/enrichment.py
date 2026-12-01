@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -27,31 +28,63 @@ class DailyAiCapExceeded(GeminiUnavailableError):
 
 
 class NoteProgressBus:
-    """In-process pub/sub for SSE capture progress updates per note_id."""
+    """In-process pub/sub for live SSE RAG pipeline updates per note_id."""
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._history: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        self._queues: dict[str, list[asyncio.Queue[dict[str, Any] | None]]] = defaultdict(list)
+        self._queues: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any] | None]]]] = defaultdict(list)
+        self._active_runs: set[str] = set()
+
+    def try_claim_run(self, note_id: str) -> bool:
+        with self._lock:
+            if note_id in self._active_runs:
+                return False
+            self._active_runs.add(note_id)
+            self._history[note_id] = []
+            return True
+
+    def release_run(self, note_id: str) -> None:
+        with self._lock:
+            self._active_runs.discard(note_id)
+
+    def is_running(self, note_id: str) -> bool:
+        with self._lock:
+            return note_id in self._active_runs
 
     def publish(self, note_id: str, event: dict[str, Any]) -> None:
-        self._history[note_id].append(event)
-        for q in list(self._queues.get(note_id, [])):
-            q.put_nowait(event)
+        with self._lock:
+            self._history[note_id].append(event)
+            subscribers = list(self._queues.get(note_id, []))
+        for loop, q in subscribers:
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, event)
+            except RuntimeError:
+                pass
 
     def finish(self, note_id: str) -> None:
-        for q in list(self._queues.get(note_id, [])):
-            q.put_nowait(None)
+        with self._lock:
+            subscribers = list(self._queues.get(note_id, []))
+        for loop, q in subscribers:
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, None)
+            except RuntimeError:
+                pass
 
     def subscribe(self, note_id: str) -> tuple[list[dict[str, Any]], asyncio.Queue[dict[str, Any] | None]]:
         q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
-        self._queues[note_id].append(q)
-        return list(self._history.get(note_id, [])), q
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            self._queues[note_id].append((loop, q))
+            hist = list(self._history.get(note_id, []))
+        return hist, q
 
     def unsubscribe(self, note_id: str, q: asyncio.Queue[dict[str, Any] | None]) -> None:
-        if note_id in self._queues and q in self._queues[note_id]:
-            self._queues[note_id].remove(q)
-            if not self._queues[note_id]:
-                self._queues.pop(note_id, None)
+        with self._lock:
+            if note_id in self._queues:
+                self._queues[note_id] = [(lp, item) for lp, item in self._queues[note_id] if item is not q]
+                if not self._queues[note_id]:
+                    self._queues.pop(note_id, None)
 
 
 progress_bus = NoteProgressBus()
@@ -77,7 +110,7 @@ def sync_note_entities(db: Session, note: Note) -> None:
     """Rebuild NoteEntity edges for a note from its current metadata and clean up orphans."""
     db.execute(delete(NoteEntity).where(NoteEntity.note_id == note.id))
 
-    desired: list[tuple[str, str, str]] = []  # (entity_type, name, relation)
+    desired: list[tuple[str, str, str]] = []
     if note.author_or_speaker and note.author_or_speaker.strip():
         desired.append(("author", note.author_or_speaker.strip(), "authored_by"))
     if note.source_title and note.source_title.strip():
@@ -138,7 +171,6 @@ def check_and_consume_ai_call(
         tz = ZoneInfo("UTC")
     local_today = datetime.now(tz).date()
 
-    # Ensure row exists
     stmt = (
         pg_insert(AiUsageDaily)
         .values(user_id=user.id, local_date=local_today, call_count=0)
@@ -211,48 +243,73 @@ def enrich_note(
         raise ValueError(f"Note {note_id} not found or in trash.")
     user = db.execute(select(User).where(User.id == note.user_id)).scalar_one()
 
-    def emit(stage: str, status: str, **extra: Any) -> None:
+    current_stage = "Saving"
+
+    def emit(stage: str, status: str, detail: str | None = None, **extra: Any) -> None:
         if emit_progress:
-            progress_bus.publish(nid, {"stage": stage, "status": status, "note_id": nid, **extra})
+            payload: dict[str, Any] = {"stage": stage, "status": status, "note_id": nid, **extra}
+            if detail:
+                payload["detail"] = detail
+            progress_bus.publish(nid, payload)
 
     try:
-        emit("Saving", "completed")
+        emit(
+            "Saving",
+            "completed",
+            f"Raw note committed with SHA-256 checksum ({len(note.raw_text):,} chars).",
+        )
         note.enrichment_status = "processing"
         db.commit()
 
-        # Ensure chunks exist
         chunks = db.execute(
             select(NoteChunk).where(NoteChunk.note_id == note.id).order_by(NoteChunk.chunk_index)
         ).scalars().all()
         if not chunks:
             pieces = chunk_note_text(note.raw_text)
             for idx, piece in enumerate(pieces):
-                c = NoteChunk(
-                    note_id=note.id,
-                    user_id=note.user_id,
-                    chunk_index=idx,
-                    chunk_text=piece,
+                db.add(
+                    NoteChunk(
+                        note_id=note.id,
+                        user_id=note.user_id,
+                        chunk_index=idx,
+                        chunk_text=piece,
+                    )
                 )
-                db.add(c)
             db.commit()
             chunks = db.execute(
                 select(NoteChunk).where(NoteChunk.note_id == note.id).order_by(NoteChunk.chunk_index)
             ).scalars().all()
 
         # Stage: Embedding
-        emit("Embedding", "in_progress")
-        for chunk in chunks:
+        current_stage = "Embedding"
+        emit(
+            "Embedding",
+            "in_progress",
+            f"Chunked into {len(chunks)} segment(s); generating {cfg.gemini_embed_dim}d vector via {cfg.gemini_embed_model}...",
+        )
+        for i, chunk in enumerate(chunks, start=1):
             check_and_consume_ai_call(db, user, calls=1, settings=cfg)
             vec, model_name, dim = gem.embed_text(chunk.chunk_text, task_type="RETRIEVAL_DOCUMENT")
             chunk.embedding = vec
             chunk.embedding_model = model_name
             chunk.embedding_dim = dim
+            if len(chunks) > 1:
+                emit("Embedding", "in_progress", f"Embedded chunk {i}/{len(chunks)} ({dim}d)...")
         db.commit()
-        emit("Embedding", "completed")
+        emit(
+            "Embedding",
+            "completed",
+            f"Embedded {len(chunks)} chunk(s) into {cfg.gemini_embed_dim}d vector space ({cfg.gemini_embed_model}).",
+        )
 
         # Stage: Extracting details (respecting manual_overrides!)
         if not skip_extraction:
-            emit("Extracting details", "in_progress")
+            current_stage = "Extracting details"
+            emit(
+                "Extracting details",
+                "in_progress",
+                f"Analyzing note text with {cfg.gemini_chat_model} for title, author, source, topics & summary...",
+            )
             check_and_consume_ai_call(db, user, calls=1, settings=cfg)
             extracted = gem.extract_note_metadata(note.raw_text)
             overrides = set(note.manual_overrides or [])
@@ -279,20 +336,35 @@ def enrich_note(
                 note.importance_reason = extracted.importance_reason
 
             db.commit()
-            emit("Extracting details", "completed")
+            emit(
+                "Extracting details",
+                "completed",
+                f"Title: {note.title or '—'} · Author: {note.author_or_speaker or 'Not mentioned'} · "
+                f"Source: {note.source_title or 'Not mentioned'} · Topics: {', '.join(note.topics or []) or 'none'}",
+            )
 
         # Stage: Linking to memory map
-        emit("Linking to your memory map", "in_progress")
+        current_stage = "Linking to your memory map"
+        emit(
+            "Linking to your memory map",
+            "in_progress",
+            "Linking author, source & topics to Memory Map and updating full-text + trigram indexes...",
+        )
         sync_note_entities(db, note)
         note.enrichment_status = "completed"
         note.enrichment_error = None
         note.next_retry_at = None
         db.commit()
-        emit("Linking to your memory map", "completed")
+        emit(
+            "Linking to your memory map",
+            "completed",
+            "Knowledge graph nodes and hybrid search indexes updated.",
+        )
 
         emit(
             "Stored",
             "completed",
+            "All embeddings, extracted details, and graph links stored.",
             enrichment_status="completed",
             note=note_to_dict(note, user.timezone),
         )
@@ -314,12 +386,19 @@ def enrich_note(
             logging.WARNING,
             "Gemini unavailable during enrichment; raw note stays safely stored",
             note_id=nid,
+            stage=current_stage,
             attempts=note.enrichment_attempts,
             error=str(exc)[:200],
         )
         emit(
+            current_stage,
+            "failed",
+            f"AI step paused ({str(exc)[:140]}). Raw note is safely saved.",
+        )
+        emit(
             "Stored",
-            "completed",
+            "pending",
+            "Details pending — your note is safely saved and queued for automatic retry.",
             enrichment_status="pending",
             message="Details pending — your note is safely saved and will enrich automatically.",
             note=note_to_dict(note, user.timezone),
@@ -331,13 +410,17 @@ def enrich_note(
 
 
 def run_enrichment_background(note_id: uuid.UUID, skip_extraction: bool = False) -> None:
+    nid = str(note_id)
+    if not progress_bus.try_claim_run(nid):
+        return
     factory = get_session_factory()
     db = factory()
     try:
         enrich_note(db, note_id, emit_progress=True, skip_extraction=skip_extraction)
     except Exception as exc:
-        log_event(logger, logging.ERROR, "Unexpected enrichment background error", note_id=str(note_id), error=str(exc))
+        log_event(logger, logging.ERROR, "Unexpected enrichment background error", note_id=nid, error=str(exc))
     finally:
+        progress_bus.release_run(nid)
         db.close()
 
 

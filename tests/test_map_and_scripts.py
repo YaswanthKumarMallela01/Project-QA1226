@@ -58,6 +58,9 @@ def test_memory_map_capping_clustering_and_filters(db_session):
     filtered = build_memory_map(db_session, user, author_filter="Author 0", topic_filter="systems")
     assert filtered["stats"]["filtered_notes"] == 1
     assert any(n["kind"] == "note" and n["is_pinned"] for n in filtered["nodes"])
+    author_node = [n for n in filtered["nodes"] if n["kind"] == "author"][0]
+    assert len(author_node["connected_notes"]) == 1
+    assert author_node["connected_notes"][0]["author_or_speaker"] == "Author 0"
 
 
 def test_verify_data_integrity_and_pin_endpoint(db_session, recording_mailer):

@@ -3,9 +3,10 @@ import type { Note } from '../types';
 interface MemoryCardProps {
   note: Note;
   onEdit?: (note: Note) => void;
+  onRetryEnrichment?: (note: Note) => void;
 }
 
-export function MemoryCard({ note, onEdit }: MemoryCardProps) {
+export function MemoryCard({ note, onEdit, onRetryEnrichment }: MemoryCardProps) {
   const isPending = note.enrichment_status !== 'completed';
   const savedLabel = new Date(note.created_at).toLocaleString();
   const editedLabel = note.updated_at ? new Date(note.updated_at).toLocaleString() : null;
@@ -85,16 +86,30 @@ export function MemoryCard({ note, onEdit }: MemoryCardProps) {
       )}
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0F3D40]/75">
-        <span>{note.importance_reason || (isPending ? 'Raw text safely stored; details will fill in automatically.' : '')}</span>
-        {onEdit && (
-          <button
-            type="button"
-            onClick={() => onEdit(note)}
-            className="rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-1.5 font-semibold text-[#0F3D40] hover:bg-[#A6E3E9]/60 transition"
-          >
-            Edit
-          </button>
-        )}
+        <span>
+          {note.importance_reason ||
+            (isPending ? 'Raw text safely stored; click Retry AI or add details manually.' : '')}
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {isPending && onRetryEnrichment && (
+            <button
+              type="button"
+              onClick={() => onRetryEnrichment(note)}
+              className="rounded-lg bg-[#71C9CE] px-3 py-1.5 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition"
+            >
+              Retry AI extraction
+            </button>
+          )}
+          {onEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit(note)}
+              className="rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-1.5 font-semibold text-[#0F3D40] hover:bg-[#A6E3E9]/60 transition"
+            >
+              Edit / Add details
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );

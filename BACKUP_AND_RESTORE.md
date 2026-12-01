@@ -21,22 +21,26 @@ Your notes are personal memories. Project -QA1226 treats **verified backups** as
 
 ---
 
-## Pointing `BACKUP_OFFSITE_DIR` at a Cloud-Synced Folder
+## Pointing `BACKUP_OFFSITE_DIR` at Google Drive (Windows / macOS)
 
-To protect against hardware failure, theft, or accidental `docker volume prune`:
+To protect against hardware failure, theft, or accidental `docker volume prune`, mirror your encrypted backups into Google Drive:
 
-1. Install **Google Drive for Desktop**, **OneDrive**, or **Dropbox** on your computer.
-2. Create a dedicated folder inside it, e.g.:
-   - Windows OneDrive: `C:\Users\<you>\OneDrive\Project-QA1226-Backups`
-   - Windows Google Drive: `G:\My Drive\Project-QA1226-Backups`
-   - macOS iCloud / Drive: `~/Library/CloudStorage/GoogleDrive-.../My Drive/Project-QA1226-Backups`
-3. Set `BACKUP_OFFSITE_DIR` in `.env` to that folder path.
-4. If running the app inside `docker compose`, also add a bind mount to `docker-compose.yml` under `app.volumes`:
-   ```yaml
-   - "C:/Users/<you>/OneDrive/Project-QA1226-Backups:/app/offsite_backups"
+1. Download and install **Google Drive for Desktop** (`drive.google.com/drive/download`) and sign in with your Google account.
+2. Open File Explorer -> you will see **Google Drive (G:)** (or another drive letter) containing **My Drive**. Create a folder inside it, for example:
+   - `G:\My Drive\Project-QA1226-Backups`
+   *(Note: if you choose "Mirror files" in Google Drive for Desktop preferences, your Drive path may instead be under `C:\Users\<your-username>\My Drive\Project-QA1226-Backups`.)*
+3. Set `BACKUP_OFFSITE_DIR` in `.env` to that exact Windows folder path:
+   ```env
+   BACKUP_OFFSITE_DIR=G:\My Drive\Project-QA1226-Backups
    ```
-   and set `BACKUP_OFFSITE_DIR=/app/offsite_backups` in container environment.
-5. Run `python scripts/status.py` and verify `Offsite backup:` prints the folder path instead of a warning.
+4. If you run the app via `docker compose`, mount that Windows folder into the `app` container in `docker-compose.yml` under `services.app.volumes`:
+   ```yaml
+   volumes:
+     - ./backups:/app/backups
+     - "G:/My Drive/Project-QA1226-Backups:/app/offsite_backups"
+   ```
+   and add `BACKUP_OFFSITE_DIR: /app/offsite_backups` under `services.app.environment`. (Notice forward slashes `/` in the Docker mount path!)
+5. Restart with `docker compose up -d --build` and run `.\.venv\Scripts\python.exe scripts\status.py` (or `docker exec qa1226_app python /app/scripts/status.py`) to confirm `Offsite backup:` shows your folder with no warning.
 
 ---
 

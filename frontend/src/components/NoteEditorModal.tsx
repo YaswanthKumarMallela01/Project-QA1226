@@ -1,16 +1,29 @@
 import { useEffect, useState } from 'react';
 import { ApiError, api } from '../api';
-import type { Note, NoteRevision } from '../types';
+import type { Note, NoteFacets, NoteRevision } from '../types';
 
 interface NoteEditorModalProps {
   noteId: string;
+  initialTab?: 'text' | 'details' | 'history';
   onClose: () => void;
   onUpdated: (note: Note) => void;
 }
 
-export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalProps) {
+export function NoteEditorModal({
+  noteId,
+  initialTab = 'text',
+  onClose,
+  onUpdated,
+}: NoteEditorModalProps) {
   const [note, setNote] = useState<Note | null>(null);
-  const [tab, setTab] = useState<'text' | 'details' | 'history'>('text');
+  const [facets, setFacets] = useState<NoteFacets>({
+    titles: [],
+    authors: [],
+    sources: [],
+    source_types: [],
+    topics: [],
+  });
+  const [tab, setTab] = useState<'text' | 'details' | 'history'>(initialTab);
   const [rawText, setRawText] = useState('');
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
@@ -45,11 +58,12 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
   useEffect(() => {
     let active = true;
     setLoading(true);
-    Promise.all([api.getNote(noteId), api.getRevisions(noteId)])
-      .then(([nRes, rRes]) => {
+    Promise.all([api.getNote(noteId), api.getRevisions(noteId), api.getNoteFacets()])
+      .then(([nRes, rRes, fRes]) => {
         if (!active) return;
         hydrate(nRes.note);
         setRevisions(rRes.revisions);
+        setFacets(fRes);
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Failed loading note.');
@@ -62,9 +76,10 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
     };
   }, [noteId]);
 
-  const reloadRevisions = async () => {
-    const rRes = await api.getRevisions(noteId);
+  const reloadRevisionsAndFacets = async () => {
+    const [rRes, fRes] = await Promise.all([api.getRevisions(noteId), api.getNoteFacets()]);
     setRevisions(rRes.revisions);
+    setFacets(fRes);
   };
 
   const handleSaveText = async (e: React.FormEvent) => {
@@ -76,7 +91,7 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
     try {
       const res = await api.editNoteText(note.id, rawText, note.version);
       hydrate(res.note);
-      await reloadRevisions();
+      await reloadRevisionsAndFacets();
       onUpdated(res.note);
       setMessage('Note text saved and re-indexing started.');
     } catch (err) {
@@ -111,7 +126,7 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
         is_pinned: isPinned,
       });
       hydrate(res.note);
-      await reloadRevisions();
+      await reloadRevisionsAndFacets();
       onUpdated(res.note);
       setMessage('Details updated and preserved from automatic overwrite.');
     } catch (err) {
@@ -129,7 +144,7 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
     try {
       const res = await api.restoreRevision(note.id, revId, note.version);
       hydrate(res.note);
-      await reloadRevisions();
+      await reloadRevisionsAndFacets();
       onUpdated(res.note);
       setMessage('Restored selected revision as a new version.');
     } catch (err) {
@@ -137,6 +152,16 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
     } finally {
       setSaving(false);
     }
+  };
+
+  const addTopicChip = (topic: string) => {
+    const existing = topicsText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (existing.some((t) => t.toLowerCase() === topic.toLowerCase())) return;
+    if (existing.length >= 5) return;
+    setTopicsText([...existing, topic].join(', '));
   };
 
   return (
@@ -226,12 +251,35 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
           </form>
         ) : tab === 'details' ? (
           <form onSubmit={handleSaveDetails} className="mt-4 space-y-3">
+            <datalist id="modal-titles-list">
+              {facets.titles.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+            <datalist id="modal-authors-list">
+              {facets.authors.map((a) => (
+                <option key={a} value={a} />
+              ))}
+            </datalist>
+            <datalist id="modal-sources-list">
+              {facets.sources.map((s) => (
+                <option key={s} value={s} />
+              ))}
+            </datalist>
+            <datalist id="modal-source-types-list">
+              {['book', 'podcast', 'video', 'article', 'conversation', ...facets.source_types].map((st) => (
+                <option key={st} value={st} />
+              ))}
+            </datalist>
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-semibold mb-1">Title</label>
                 <input
+                  list="modal-titles-list"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Select existing or type new title"
                   className="w-full rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/60 px-3 py-2 text-sm"
                 />
               </div>
@@ -253,24 +301,61 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
               <div>
                 <label className="block text-xs font-semibold mb-1">Author / Speaker</label>
                 <input
+                  list="modal-authors-list"
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="Leave blank if none"
+                  placeholder="Pick registered author or type new"
                   className="w-full rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/60 px-3 py-2 text-sm"
                 />
+                {facets.authors.length > 0 && (
+                  <select
+                    aria-label="Choose existing author"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) setAuthor(e.target.value);
+                    }}
+                    className="mt-1.5 w-full rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 py-1 text-xs"
+                  >
+                    <option value="">Quick-select registered author...</option>
+                    {facets.authors.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Source title</label>
                 <input
+                  list="modal-sources-list"
                   value={sourceTitle}
                   onChange={(e) => setSourceTitle(e.target.value)}
-                  placeholder="Book, podcast, video..."
+                  placeholder="Pick registered source or type new"
                   className="w-full rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/60 px-3 py-2 text-sm"
                 />
+                {facets.sources.length > 0 && (
+                  <select
+                    aria-label="Choose existing source"
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) setSourceTitle(e.target.value);
+                    }}
+                    className="mt-1.5 w-full rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 py-1 text-xs"
+                  >
+                    <option value="">Quick-select registered source...</option>
+                    {facets.sources.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold mb-1">Source type</label>
                 <input
+                  list="modal-source-types-list"
                   value={sourceType}
                   onChange={(e) => setSourceType(e.target.value)}
                   placeholder="book, podcast, video, article"
@@ -308,6 +393,20 @@ export function NoteEditorModal({ noteId, onClose, onUpdated }: NoteEditorModalP
                 onChange={(e) => setTopicsText(e.target.value)}
                 className="w-full rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/60 px-3 py-2 text-sm"
               />
+              {facets.topics.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {facets.topics.slice(0, 12).map((tp) => (
+                    <button
+                      key={tp}
+                      type="button"
+                      onClick={() => addTopicChip(tp)}
+                      className="rounded-full border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 py-0.5 text-xs hover:bg-[#A6E3E9]/60"
+                    >
+                      + {tp}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <label className="flex items-center gap-2 text-sm font-medium pt-1">
               <input

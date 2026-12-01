@@ -65,10 +65,11 @@ def create_note_raw(
     user: User,
     raw_text: str,
     *,
+    manual_details: dict[str, Any] | None = None,
     settings: Settings | None = None,
     created_at: datetime | None = None,
 ) -> Note:
-    """Save-first persistence: commits raw text, checksum, chunks, and initial revision BEFORE any AI call."""
+    """Save-first persistence: commits raw text, checksum, optional manual metadata, chunks, and initial revision BEFORE any AI call."""
     cfg = settings or get_settings()
     if not raw_text or not raw_text.strip():
         raise NoteServiceError("Note text cannot be empty.", 422, "EMPTY_NOTE")
@@ -93,6 +94,32 @@ def create_note_raw(
         manual_overrides=[],
         created_at=ts,
     )
+
+    if manual_details:
+        overrides: list[str] = []
+        for field in ("title", "summary", "author_or_speaker", "source_title", "source_type"):
+            val = manual_details.get(field)
+            if isinstance(val, str) and val.strip():
+                setattr(note, field, val.strip())
+                overrides.append(field)
+        nt = manual_details.get("note_type")
+        if nt in ("thought", "quote", "podcast-note", "video-note", "idea", "other"):
+            note.note_type = nt
+            overrides.append("note_type")
+        topics_val = manual_details.get("topics")
+        if isinstance(topics_val, list):
+            cleaned_topics = [str(t).strip()[:80] for t in topics_val if str(t).strip()][:5]
+            if cleaned_topics:
+                note.topics = cleaned_topics
+                overrides.append("topics")
+        imp_val = manual_details.get("importance")
+        if imp_val is not None:
+            iv = int(imp_val)
+            if 1 <= iv <= 5:
+                note.importance = iv
+                overrides.append("importance")
+        note.manual_overrides = sorted(set(overrides))
+
     db.add(note)
     db.flush()
 
@@ -107,10 +134,53 @@ def create_note_raw(
             )
         )
 
+    if note.manual_overrides:
+        sync_note_entities(db, note)
+
     _record_revision(db, note, reason="initial", now=ts)
     db.commit()
     db.refresh(note)
     return note
+
+
+def get_user_note_facets(db: Session, user_id: uuid.UUID) -> dict[str, list[str]]:
+    """Return sorted distinct registered metadata values for autocomplete dropdowns."""
+    rows = db.execute(
+        select(
+            Note.title,
+            Note.author_or_speaker,
+            Note.source_title,
+            Note.source_type,
+            Note.topics,
+        ).where(Note.user_id == user_id, Note.deleted_at.is_(None))
+    ).fetchall()
+
+    titles: dict[str, str] = {}
+    authors: dict[str, str] = {}
+    sources: dict[str, str] = {}
+    source_types: dict[str, str] = {}
+    topics: dict[str, str] = {}
+
+    for title, author, source, stype, tlist in rows:
+        if title and title.strip():
+            titles.setdefault(title.strip().lower(), title.strip())
+        if author and author.strip():
+            authors.setdefault(author.strip().lower(), author.strip())
+        if source and source.strip():
+            sources.setdefault(source.strip().lower(), source.strip())
+        if stype and stype.strip():
+            source_types.setdefault(stype.strip().lower(), stype.strip())
+        for t in tlist or []:
+            if t and t.strip():
+                topics.setdefault(t.strip().lower(), t.strip())
+
+    return {
+        "titles": sorted(titles.values(), key=str.lower),
+        "authors": sorted(authors.values(), key=str.lower),
+        "sources": sorted(sources.values(), key=str.lower),
+        "source_types": sorted(source_types.values(), key=str.lower),
+        "topics": sorted(topics.values(), key=str.lower),
+    }
 
 
 def get_user_note(db: Session, user_id: uuid.UUID, note_id: uuid.UUID, *, include_deleted: bool = False) -> Note:

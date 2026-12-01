@@ -4,7 +4,6 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterable
-from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -23,6 +22,7 @@ from app.services.notes import (
     edit_note_text,
     export_user_data_zip,
     get_user_note,
+    get_user_note_facets,
     list_note_revisions,
     permanent_delete_note,
     restore_note_revision,
@@ -33,8 +33,21 @@ from app.services.notes import (
 router = APIRouter(prefix="/api/notes", tags=["notes"])
 
 
+class ManualDetailsInput(BaseModel):
+    title: str | None = None
+    summary: str | None = None
+    note_type: str | None = None
+    author_or_speaker: str | None = None
+    source_title: str | None = None
+    source_type: str | None = None
+    topics: list[str] | None = None
+    importance: int | None = Field(default=None, ge=1, le=5)
+
+
 class CreateNoteRequest(BaseModel):
     raw_text: str = Field(min_length=1, max_length=10000)
+    manual_details: ManualDetailsInput | None = None
+    defer_enrichment: bool = False
 
 
 class EditNoteTextRequest(BaseModel):
@@ -65,6 +78,14 @@ class PermanentDeleteRequest(BaseModel):
     confirm: bool = False
 
 
+@router.get("/facets")
+def get_note_facets(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return get_user_note_facets(db, user.id)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def capture_note(
     payload: CreateNoteRequest,
@@ -73,13 +94,22 @@ def capture_note(
     db: Session = Depends(get_db),
 ):
     try:
-        note = create_note_raw(db, user, payload.raw_text)
+        manual_dict = payload.manual_details.model_dump(exclude_none=True) if payload.manual_details else None
+        note = create_note_raw(db, user, payload.raw_text, manual_details=manual_dict)
     except NoteServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code})
 
-    # Publish immediate Saving event and run enrichment asynchronously
-    progress_bus.publish(str(note.id), {"stage": "Saving", "status": "completed", "note_id": str(note.id)})
-    background_tasks.add_task(run_enrichment_background, note.id, False)
+    if not payload.defer_enrichment:
+        progress_bus.publish(
+            str(note.id),
+            {
+                "stage": "Saving",
+                "status": "completed",
+                "note_id": str(note.id),
+                "detail": f"Raw note committed with SHA-256 checksum ({len(note.raw_text):,} chars).",
+            },
+        )
+        background_tasks.add_task(run_enrichment_background, note.id, False)
     return {"note": note_to_dict(note, user.timezone)}
 
 
@@ -87,6 +117,7 @@ def capture_note(
 async def stream_note_progress(
     note_id: uuid.UUID,
     request: Request,
+    start: bool = Query(default=False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AsyncIterable[ServerSentEvent]:
@@ -97,6 +128,11 @@ async def stream_note_progress(
 
     nid = str(note.id)
     history, queue = progress_bus.subscribe(nid)
+
+    # Trigger live enrichment right as the SSE subscriber attaches (for defer_enrichment=True or manual retry)
+    if start and note.enrichment_status in ("pending", "failed") and not progress_bus.is_running(nid):
+        asyncio.get_running_loop().run_in_executor(None, run_enrichment_background, note.id, False)
+
     try:
         sent_stored = False
         for ev in history:
@@ -104,8 +140,7 @@ async def stream_note_progress(
             if ev.get("stage") == "Stored":
                 sent_stored = True
 
-        # If note already reached terminal state before SSE subscribed and bus had no final event
-        if not sent_stored and note.enrichment_status == "completed":
+        if not sent_stored and note.enrichment_status == "completed" and not progress_bus.is_running(nid):
             yield ServerSentEvent(
                 event="progress",
                 data=json.dumps(
@@ -114,6 +149,7 @@ async def stream_note_progress(
                         "status": "completed",
                         "enrichment_status": "completed",
                         "note_id": nid,
+                        "detail": "All embeddings, extracted details, and graph links stored.",
                         "note": note_to_dict(note, user.timezone),
                     }
                 ),
@@ -140,9 +176,29 @@ async def stream_note_progress(
         progress_bus.unsubscribe(nid, queue)
 
 
+@router.post("/{note_id}/retry-enrichment")
+def retry_enrichment_now(
+    note_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        note = get_user_note(db, user.id, note_id, include_deleted=False)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    note.enrichment_status = "pending"
+    note.next_retry_at = None
+    db.commit()
+    background_tasks.add_task(run_enrichment_background, note.id, False)
+    return {"note": note_to_dict(note, user.timezone)}
+
+
 @router.get("")
 def list_notes(
     q: str | None = Query(default=None),
+    author: str | None = Query(default=None),
     trash: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -154,6 +210,9 @@ def list_notes(
         stmt = stmt.where(Note.deleted_at.is_not(None))
     else:
         stmt = stmt.where(Note.deleted_at.is_(None))
+
+    if author and author.strip():
+        stmt = stmt.where(func.lower(func.coalesce(Note.author_or_speaker, "")) == author.strip().lower())
 
     if q and q.strip():
         like_pat = f"%{q.strip()}%"

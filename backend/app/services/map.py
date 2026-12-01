@@ -89,6 +89,14 @@ def build_memory_map(
     for n in filtered_notes:
         author_id: str | None = None
         source_id: str | None = None
+        note_summary_item = {
+            "id": str(n.id),
+            "title": n.title or (n.raw_text[:48] + ("..." if len(n.raw_text) > 48 else "")),
+            "excerpt": n.raw_text[:140] + ("..." if len(n.raw_text) > 140 else ""),
+            "author_or_speaker": n.author_or_speaker,
+            "source_title": n.source_title,
+            "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
+        }
 
         if n.author_or_speaker and n.author_or_speaker.strip():
             aname = n.author_or_speaker.strip()
@@ -102,8 +110,10 @@ def build_memory_map(
                     "scope_type": "author",
                     "scope_value": aname,
                     "note_count": 0,
+                    "connected_notes": [],
                 }
             raw_nodes[author_id]["note_count"] += 1
+            raw_nodes[author_id]["connected_notes"].append(note_summary_item)
 
         if n.source_title and n.source_title.strip():
             sname = n.source_title.strip()
@@ -118,8 +128,10 @@ def build_memory_map(
                     "scope_value": sname,
                     "source_type": n.source_type,
                     "note_count": 0,
+                    "connected_notes": [],
                 }
             raw_nodes[source_id]["note_count"] += 1
+            raw_nodes[source_id]["connected_notes"].append(note_summary_item)
 
         if author_id and source_id:
             add_edge(author_id, source_id, "author_source", "created")

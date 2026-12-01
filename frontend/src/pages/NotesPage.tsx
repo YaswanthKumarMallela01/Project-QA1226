@@ -50,6 +50,11 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
     onNotesChanged();
   };
 
+  const handleRetryEnrichment = async (note: Note) => {
+    await api.retryEnrichment(note.id);
+    window.setTimeout(() => void load(), 800);
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <section className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-6 shadow-sm">
@@ -101,7 +106,11 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
         <div className="space-y-4">
           {notes.map((n) => (
             <div key={n.id} className="space-y-2">
-              <MemoryCard note={n} onEdit={showTrash ? undefined : (item) => setEditingId(item.id)} />
+              <MemoryCard
+                note={n}
+                onEdit={showTrash ? undefined : (item) => setEditingId(item.id)}
+                onRetryEnrichment={showTrash ? undefined : (item) => void handleRetryEnrichment(item)}
+              />
               <div className="flex justify-end gap-2 px-2">
                 {!showTrash ? (
                   <button

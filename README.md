@@ -11,7 +11,7 @@ A calm, local-first personal **"shared brain"** built to capture thoughts, quote
 
 ## Core Pillars & Habit-Friendly Design
 
-1. **Frictionless Capture**: Writing box auto-focused on load; press `/` anywhere to focus it; `Enter` saves; `Shift+Enter` inserts a newline.
+1. **Frictionless Capture**: Writing box auto-focused on load; press `/` anywhere to focus it; `Enter` adds a newline; click **Save memory** to capture (plus optional manual metadata fields with autocomplete from existing registered authors, titles, sources, and topics).
 2. **Draft Protection**: Every keystroke mirrors to `localStorage` and clears **only** after the server confirms database commit. Network/server failures keep your draft intact and retry automatically (`"Not saved yet - retrying"`).
 3. **Save-First Durability**: Raw note text + SHA-256 checksum + initial revision commit to PostgreSQL **before** any Gemini call. If Gemini is down or rate-limited, your note stays safely saved as `"Details pending"` and retries automatically with exponential backoff.
 4. **Hybrid Recall Chat**: Combines `pgvector` cosine similarity, PostgreSQL `tsvector` (`'simple'` config for multilingual text), and `pg_trgm` fuzzy word similarity merged with Reciprocal Rank Fusion (RRF). Includes timezone-aware date filters (`"last Tuesday"`, `"in October"`), strict grounding (never invents authors/sources/dates), and an optional `"Allow general knowledge"` toggle (default OFF).
@@ -42,7 +42,7 @@ Copy `.env.example` to `.env` (or run `python scripts/setup.py`, which generates
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Local Postgres credentials |
 | `DATABASE_URL` | SQLAlchemy Postgres URL (`postgresql+psycopg://...`) |
 | `GEMINI_API_KEY` | Google AI Studio / Gemini API key |
-| `GEMINI_CHAT_MODEL` | Default `gemini-3.8-flash` |
+| `GEMINI_CHAT_MODEL` | Default `gemini-3.5-flash` (with automatic fallback to `gemini-3.6-flash` / `gemini-3.5-flash-lite` / `gemini-3.8-flash` on 404/503) |
 | `GEMINI_EMBED_MODEL` | Default `gemini-embedding-2` |
 | `GEMINI_EMBED_DIM` | Output dimensionality (default `768`) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_APP_PASSWORD` | Gmail SMTP host (`smtp.gmail.com:587`) and 16-char App Password |
@@ -70,7 +70,18 @@ Copy `.env.example` to `.env` (or run `python scripts/setup.py`, which generates
    docker compose up -d --build
    ```
    The app will be available at `http://localhost:8000`.
-3. **Optional — Development Mode with Hot Reload**:
+3. **Stopping to Save Laptop Battery & Starting Again Later**:
+   - **Stop containers cleanly** (keeps your external Postgres volume `qa1226_pgdata` untouched):
+     ```bash
+     docker compose stop
+     ```
+     *(You can also quit Docker Desktop from the Windows system tray icon to stop background VM CPU/battery usage completely.)*
+   - **Start everything back up later**:
+     ```bash
+     docker compose start
+     ```
+     *(Or `docker compose up -d` if containers were removed; startup automatically catches up on any missed backups and digests.)*
+4. **Optional — Development Mode with Hot Reload**:
    - Terminal 1 (DB): `docker compose up -d db`
    - Terminal 2 (API): `cd backend && ..\.venv\Scripts\uvicorn app.main:app --reload --port 8000` (or `.venv/bin/uvicorn` on Linux/macOS)
    - Terminal 3 (UI): `cd frontend && npm run dev` (proxies `/api` to `http://127.0.0.1:8000`)

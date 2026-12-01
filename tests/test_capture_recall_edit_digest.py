@@ -386,3 +386,29 @@ def test_daily_digest_idempotency_catchup_timezone_and_unsubscribe(db_session, r
 
         assert client.post("/internal/cron/tick", headers={"X-Cron-Secret": "wrong"}).status_code == 403
         assert client.post("/internal/cron/tick", headers={"X-Cron-Secret": get_settings().cron_secret}).status_code == 200
+
+
+def test_gemini_model_fallback_on_404_and_503(monkeypatch):
+    from types import SimpleNamespace
+    from app.services.gemini_client import GoogleGenAIProvider
+
+    calls: list[str] = []
+
+    class FakeModels:
+        def generate_content(self, model, contents, config):
+            calls.append(model)
+            if model == "gemini-2.0-flash":
+                raise RuntimeError("404 NOT_FOUND: models/gemini-2.0-flash is no longer available")
+            if model == "gemini-3.5-flash":
+                raise RuntimeError("503 UNAVAILABLE: high demand")
+            return SimpleNamespace(
+                parsed=NoteExtractionSchema(title="Recovered", summary="Worked via fallback.", note_type="thought"),
+                text="{}",
+            )
+
+    provider = GoogleGenAIProvider(Settings(gemini_api_key="dummy-key", gemini_chat_model="gemini-2.0-flash"))
+    monkeypatch.setattr(provider, "_get_client", lambda: SimpleNamespace(models=FakeModels()))
+    res = provider.extract_note_metadata("Sample text")
+    assert res.title == "Recovered"
+    assert calls[0] == "gemini-2.0-flash"
+    assert "gemini-3.6-flash" in calls

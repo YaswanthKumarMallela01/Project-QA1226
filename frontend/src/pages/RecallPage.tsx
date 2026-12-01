@@ -2,16 +2,49 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { NoteEditorModal } from '../components/NoteEditorModal';
-import type { RecallMatch, RecallResponse } from '../types';
+import type { Note, NoteFacets, RecallMatch, RecallResponse } from '../types';
+
+type ScopeMode = 'all' | 'author' | 'note';
 
 export function RecallPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const scopeType = searchParams.get('scope_type');
-  const scopeValue = searchParams.get('scope_value');
-  const scopeNoteId = searchParams.get('scope_note_id');
-  const scopeLabel = searchParams.get('label') || scopeValue;
+  const initialScopeType = searchParams.get('scope_type');
+  const initialScopeValue = searchParams.get('scope_value');
+  const initialScopeNoteId = searchParams.get('scope_note_id');
+  const initialLabel = searchParams.get('label') || initialScopeValue;
 
-  const [query, setQuery] = useState('');
+  const [scopeMode, setScopeMode] = useState<ScopeMode>(() => {
+    if (initialScopeNoteId || initialScopeType === 'note') return 'note';
+    if (initialScopeType === 'author') return 'author';
+    return 'all';
+  });
+  const [selectedAuthor, setSelectedAuthor] = useState<string>(
+    initialScopeType === 'author' && initialScopeValue ? initialScopeValue : '',
+  );
+  const [selectedNoteId, setSelectedNoteId] = useState<string>(initialScopeNoteId || '');
+  const [extraScopeType, setExtraScopeType] = useState<string | null>(
+    initialScopeType && initialScopeType !== 'author' && initialScopeType !== 'note'
+      ? initialScopeType
+      : null,
+  );
+  const [extraScopeValue, setExtraScopeValue] = useState<string | null>(
+    initialScopeType && initialScopeType !== 'author' && initialScopeType !== 'note'
+      ? initialScopeValue
+      : null,
+  );
+
+  const [facets, setFacets] = useState<NoteFacets>({
+    titles: [],
+    authors: [],
+    sources: [],
+    source_types: [],
+    topics: [],
+  });
+  const [availableNotes, setAvailableNotes] = useState<Note[]>([]);
+
+  const [query, setQuery] = useState(() =>
+    initialLabel ? `What did I save about ${initialLabel}?` : '',
+  );
   const [allowGeneral, setAllowGeneral] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -19,23 +52,54 @@ export function RecallPage() {
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (scopeLabel && !query) {
-      setQuery(`What do I have saved about ${scopeLabel}?`);
-    }
-  }, [scopeLabel]);
+    void api
+      .getNoteFacets()
+      .then(setFacets)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    void api
+      .listNotes({ author: selectedAuthor || undefined })
+      .then((res) => setAvailableNotes(res.notes))
+      .catch(() => {});
+  }, [selectedAuthor]);
+
+  const clearAllScope = () => {
+    setScopeMode('all');
+    setSelectedAuthor('');
+    setSelectedNoteId('');
+    setExtraScopeType(null);
+    setExtraScopeValue(null);
+    setSearchParams({});
+  };
 
   const runRecall = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!query.trim()) return;
     setLoading(true);
     setError(null);
+
+    let reqScopeType: string | null = extraScopeType;
+    let reqScopeValue: string | null = extraScopeValue;
+    let reqScopeNoteId: string | null = null;
+
+    if (scopeMode === 'author' && selectedAuthor) {
+      reqScopeType = 'author';
+      reqScopeValue = selectedAuthor;
+    } else if (scopeMode === 'note' && selectedNoteId) {
+      reqScopeType = 'note';
+      reqScopeValue = selectedNoteId;
+      reqScopeNoteId = selectedNoteId;
+    }
+
     try {
       const res = await api.recall({
         query,
         allow_general_knowledge: allowGeneral,
-        scope_type: scopeType,
-        scope_value: scopeValue,
-        scope_note_id: scopeNoteId,
+        scope_type: reqScopeType,
+        scope_value: reqScopeValue,
+        scope_note_id: reqScopeNoteId,
       });
       setResult(res);
     } catch (err) {
@@ -73,15 +137,12 @@ export function RecallPage() {
         </button>
       </div>
 
-      {/* (a) Original note verbatim in quote block */}
       <blockquote className="rounded-xl border-l-4 border-[#71C9CE] bg-[#E3FDFD] px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap">
         {m.original_text}
       </blockquote>
 
-      {/* (b) Short summary */}
       <p className="text-sm font-medium text-[#0F3D40]">{m.short_summary}</p>
 
-      {/* (c) Author/speaker, source, note type & (d) saved/edited dates */}
       <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
         <div className="rounded-lg bg-[#E3FDFD]/80 px-3 py-2 border border-[#A6E3E9]/70">
           <span className="font-semibold opacity-75">Author / Speaker: </span>
@@ -98,35 +159,135 @@ export function RecallPage() {
         </div>
       </div>
 
-      {/* (e) Match confidence reason */}
       <p className="text-xs text-[#0F3D40]/80">{m.confidence_reason}</p>
     </article>
   );
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <section className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-6 shadow-sm">
-        <h1 className="text-xl font-bold">Recall from your memory</h1>
-        <p className="mt-1 text-sm text-[#0F3D40]/80">
-          Ask using half-remembered fragments, topics, authors, or dates like &ldquo;last Tuesday&rdquo; or &ldquo;in October&rdquo;.
-        </p>
+      <section className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-6 shadow-sm space-y-4">
+        <div>
+          <h1 className="text-xl font-bold">Recall from your memory</h1>
+          <p className="mt-1 text-sm text-[#0F3D40]/80">
+            Search across all memories, combine all notes by an author, or ask about a single individual note.
+          </p>
+        </div>
 
-        {scopeLabel && (
-          <div className="mt-3 flex items-center gap-2 text-xs">
-            <span className="rounded-full bg-[#71C9CE] px-3 py-1 font-bold">
-              Scoped to: {scopeLabel}
-            </span>
+        {/* Scope Mode Picker: All memories | Combined Author | Individual Note */}
+        <div className="rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+            <span className="opacity-75">Ask scope:</span>
             <button
               type="button"
-              onClick={() => setSearchParams({})}
-              className="underline font-semibold"
+              onClick={() => {
+                setScopeMode('all');
+                setExtraScopeType(null);
+                setExtraScopeValue(null);
+              }}
+              className={`rounded-xl px-3 py-1.5 transition ${
+                scopeMode === 'all' && !extraScopeType ? 'bg-[#71C9CE]' : 'bg-[#CBF1F5] hover:bg-[#A6E3E9]/60'
+              }`}
             >
-              Clear scope
+              All memories
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setScopeMode('author');
+                setExtraScopeType(null);
+                setExtraScopeValue(null);
+              }}
+              className={`rounded-xl px-3 py-1.5 transition ${
+                scopeMode === 'author' ? 'bg-[#71C9CE]' : 'bg-[#CBF1F5] hover:bg-[#A6E3E9]/60'
+              }`}
+            >
+              Combined by author
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setScopeMode('note');
+                setExtraScopeType(null);
+                setExtraScopeValue(null);
+              }}
+              className={`rounded-xl px-3 py-1.5 transition ${
+                scopeMode === 'note' ? 'bg-[#71C9CE]' : 'bg-[#CBF1F5] hover:bg-[#A6E3E9]/60'
+              }`}
+            >
+              Individual note
+            </button>
+            {(scopeMode !== 'all' || extraScopeType) && (
+              <button type="button" onClick={clearAllScope} className="ml-auto underline">
+                Reset scope
+              </button>
+            )}
           </div>
-        )}
 
-        <form onSubmit={runRecall} className="mt-4 space-y-3">
+          {scopeMode === 'author' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="font-semibold" htmlFor="recall-author-select">
+                Author (combines all their notes):
+              </label>
+              <select
+                id="recall-author-select"
+                value={selectedAuthor}
+                onChange={(e) => setSelectedAuthor(e.target.value)}
+                className="flex-1 min-w-[200px] rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/60 px-3 py-2 text-xs font-medium"
+              >
+                <option value="">Choose an author...</option>
+                {facets.authors.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {scopeMode === 'note' && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+              <select
+                aria-label="Filter individual notes by author"
+                value={selectedAuthor}
+                onChange={(e) => {
+                  setSelectedAuthor(e.target.value);
+                  setSelectedNoteId('');
+                }}
+                className="rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/60 px-3 py-2 font-medium"
+              >
+                <option value="">All authors (filter optional)</option>
+                {facets.authors.map((a) => (
+                  <option key={a} value={a}>
+                    {a}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Choose individual note"
+                value={selectedNoteId}
+                onChange={(e) => setSelectedNoteId(e.target.value)}
+                className="rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/60 px-3 py-2 font-medium"
+              >
+                <option value="">Select individual note...</option>
+                {availableNotes.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {(n.title || n.raw_text.slice(0, 42)) + (n.author_or_speaker ? ` — ${n.author_or_speaker}` : '')}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {extraScopeType && extraScopeValue && (
+            <div className="text-xs">
+              <span className="rounded-full bg-[#71C9CE] px-3 py-1 font-bold">
+                Scoped to {extraScopeType}: {extraScopeValue}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <form onSubmit={runRecall} className="space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row">
             <input
               type="text"

@@ -74,17 +74,22 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page.locator("#otp-code").fill(m.group(1))
             page.get_by_role("button", name="Verify & continue").click()
 
-            # 3. Capture page: auto-focused box, draft persisted in localStorage, Enter saves
+            # 3. Capture page: Enter inserts newline (does NOT submit); only button saves
             textarea = page.get_by_label("Write a thought, quote, or note")
             textarea.wait_for(state="visible", timeout=5000)
-            note_text = "From James Clear's Atomic Habits: You fall to the level of your systems."
-            textarea.fill(note_text)
+            textarea.fill("From James Clear's Atomic Habits:")
+            textarea.press("Enter")
+            textarea.type("You fall to the level of your systems.")
+            note_text = textarea.input_value()
+            assert "\n" in note_text
+
             draft_val = page.evaluate(
                 "() => Object.keys(localStorage).filter(k => k.startsWith('qa1226_draft_')).map(k => localStorage.getItem(k))[0]"
             )
             assert draft_val == note_text
 
-            textarea.press("Enter")
+            page.get_by_role("button", name="Save memory").click()
+            page.get_by_test_id("rag-pipeline").wait_for(state="visible", timeout=5000)
             card = page.get_by_test_id("memory-card")
             card.wait_for(state="visible", timeout=10000)
             assert "You fall to the level of your systems." in card.inner_text()
@@ -95,13 +100,29 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             )
             assert draft_after == 0
 
-            # 4. Recall chat
+            # Capture a second note with manual details using the registered author suggestion
+            page.get_by_role("button", name="+ Add details manually (optional)").click()
+            page.locator("#manual-author").fill("James Clear")
+            textarea.fill("Consistency compounds quietly over time.")
+            page.get_by_role("button", name="Save memory").click()
+            page.locator("blockquote", has_text="Consistency compounds quietly over time.").first.wait_for(
+                state="visible", timeout=10000
+            )
+
+            # 4. Recall chat (fuzzy + Combined by author)
             page.get_by_role("link", name="Recall").click()
             page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").fill(
                 "levl of your systms"
             )
             page.get_by_role("button", name="Ask memory").click()
             page.locator("blockquote", has_text="You fall to the level of your systems.").first.wait_for(
+                state="visible", timeout=10000
+            )
+            page.get_by_role("button", name="Combined by author").click()
+            page.locator("#recall-author-select").select_option("James Clear")
+            page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").fill("systems and consistency")
+            page.get_by_role("button", name="Ask memory").click()
+            page.locator("blockquote", has_text="Consistency compounds quietly over time.").first.wait_for(
                 state="visible", timeout=10000
             )
 
@@ -130,7 +151,7 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page.route("**/api/notes", intercept_notes)
             box = page.get_by_label("Write a thought, quote, or note")
             box.fill("Draft resilience note under temporary server failure.")
-            box.press("Enter")
+            page.get_by_role("button", name="Save memory").click()
             page.get_by_text("Not saved yet - retrying").wait_for(state="visible", timeout=5000)
             assert box.input_value() == "Draft resilience note under temporary server failure."
             # Wait for automatic retry (~2s) to succeed and clear box + localStorage
@@ -140,11 +161,14 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             assert box.input_value() == ""
             page.unroute("**/api/notes")
 
-            # 7. Notes page -> Edit -> Trash -> Restore
+            # 7. Notes page -> Edit -> check registered author select -> Trash -> Restore
             page.get_by_role("link", name="Notes").click()
-            page.locator("article", has_text="You fall to the level of your systems.").get_by_role("button", name="Edit").click()
+            page.locator("article", has_text="You fall to the level of your systems.").get_by_role("button", name="Edit / Add details").click()
             dialog = page.get_by_role("dialog")
             dialog.wait_for(state="visible", timeout=5000)
+            dialog.get_by_role("button", name="Edit details").click()
+            assert "James Clear" in dialog.get_by_label("Choose existing author").inner_text()
+            dialog.get_by_role("button", name="Edit text").click()
             dialog.get_by_label("Note raw text").fill(
                 "Edited memory: You fall to the level of your systems every day."
             )

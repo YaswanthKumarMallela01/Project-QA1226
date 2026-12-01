@@ -55,52 +55,66 @@ export function MapPage() {
     return () => obs.disconnect();
   }, []);
 
-  const drawNode = useCallback((node: MapNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
-    const x = node.x ?? 0;
-    const y = node.y ?? 0;
-    const radius = node.kind === 'source' ? 7 : node.kind === 'author' ? 6.5 : node.kind === 'cluster' ? 8 : 5.5;
+  const fitViewSafely = useCallback(() => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    fg.zoomToFit(250, 95);
+    window.setTimeout(() => {
+      const currentZoom = fg.zoom();
+      if (typeof currentZoom === 'number' && currentZoom > 2.2) {
+        fg.zoom(2.2, 200);
+      }
+    }, 280);
+  }, []);
 
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, 2 * Math.PI, false);
-    if (node.kind === 'source') {
-      ctx.fillStyle = '#71C9CE';
-    } else if (node.kind === 'author') {
-      ctx.fillStyle = '#A6E3E9';
-    } else if (node.kind === 'cluster') {
-      ctx.fillStyle = '#E3FDFD';
-    } else {
-      ctx.fillStyle = node.is_pinned ? '#0F3D40' : '#CBF1F5';
-    }
-    ctx.fill();
-    ctx.lineWidth = node.id === selected?.id ? 2.5 / globalScale : 1.2 / globalScale;
-    ctx.strokeStyle = '#0F3D40';
-    ctx.stroke();
+  const drawNode = useCallback(
+    (node: MapNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
+      const radius = node.kind === 'source' ? 7 : node.kind === 'author' ? 6.5 : node.kind === 'cluster' ? 8 : 5.5;
 
-    // Crisp, readable non-crowded label pills
-    const showLabel = globalScale >= 0.75 || node.kind !== 'note' || node.is_pinned;
-    if (!showLabel) return;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, 2 * Math.PI, false);
+      if (node.kind === 'source') {
+        ctx.fillStyle = '#71C9CE';
+      } else if (node.kind === 'author') {
+        ctx.fillStyle = '#A6E3E9';
+      } else if (node.kind === 'cluster') {
+        ctx.fillStyle = '#E3FDFD';
+      } else {
+        ctx.fillStyle = node.is_pinned ? '#0F3D40' : '#CBF1F5';
+      }
+      ctx.fill();
+      ctx.lineWidth = node.id === selected?.id ? 2.5 / globalScale : 1.2 / globalScale;
+      ctx.strokeStyle = '#0F3D40';
+      ctx.stroke();
 
-    const fontSize = Math.max(11 / globalScale, 3.5);
-    ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
-    const label = node.label.length > 26 ? `${node.label.slice(0, 25)}…` : node.label;
-    const textWidth = ctx.measureText(label).width;
-    const padX = 4 / globalScale;
-    const padY = 2 / globalScale;
-    const labelY = y + radius + fontSize * 0.9;
+      const showLabel = globalScale >= 0.7 || node.kind !== 'note' || node.is_pinned;
+      if (!showLabel) return;
 
-    ctx.fillStyle = 'rgba(227, 253, 253, 0.9)';
-    ctx.fillRect(
-      x - textWidth / 2 - padX,
-      labelY - fontSize / 2 - padY,
-      textWidth + padX * 2,
-      fontSize + padY * 2,
-    );
+      const fontSize = Math.max(11 / globalScale, 3.5);
+      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      const label = node.label.length > 24 ? `${node.label.slice(0, 23)}…` : node.label;
+      const textWidth = ctx.measureText(label).width;
+      const padX = 4 / globalScale;
+      const padY = 2 / globalScale;
+      const labelY = y + radius + fontSize * 0.95;
 
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#0F3D40';
-    ctx.fillText(label, x, labelY);
-  }, [selected]);
+      ctx.fillStyle = 'rgba(227, 253, 253, 0.92)';
+      ctx.fillRect(
+        x - textWidth / 2 - padX,
+        labelY - fontSize / 2 - padY,
+        textWidth + padX * 2,
+        fontSize + padY * 2,
+      );
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#0F3D40';
+      ctx.fillText(label, x, labelY);
+    },
+    [selected],
+  );
 
   const handleTogglePin = async (node: MapNode) => {
     if (!node.note_id) return;
@@ -117,6 +131,16 @@ export function MapPage() {
       label: node.label,
     });
     if (node.note_id) sp.set('scope_note_id', node.note_id);
+    navigate(`/recall?${sp.toString()}`);
+  };
+
+  const askAboutIndividualNote = (noteId: string, label: string) => {
+    const sp = new URLSearchParams({
+      scope_type: 'note',
+      scope_value: noteId,
+      scope_note_id: noteId,
+      label,
+    });
     navigate(`/recall?${sp.toString()}`);
   };
 
@@ -234,7 +258,7 @@ export function MapPage() {
             </button>
             <button
               type="button"
-              onClick={() => fgRef.current?.zoomToFit(350, 40)}
+              onClick={fitViewSafely}
               className="rounded-lg border border-[#A6E3E9] bg-[#CBF1F5] px-2.5 py-1 text-xs font-bold hover:bg-[#A6E3E9]"
             >
               Fit
@@ -257,22 +281,26 @@ export function MapPage() {
               height={size.height}
               graphData={{ nodes: data.nodes, links: data.links }}
               nodeId="id"
+              minZoom={0.4}
+              maxZoom={2.5}
               nodeCanvasObjectMode={() => 'replace'}
               nodeCanvasObject={drawNode}
               linkColor={() => '#A6E3E9'}
               linkWidth={1.5}
               onNodeClick={(node) => setSelected(node)}
               cooldownTicks={80}
-              onEngineStop={() => fgRef.current?.zoomToFit(300, 45)}
+              onEngineStop={fitViewSafely}
             />
           )}
         </div>
 
-        <aside className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-5 shadow-sm">
+        <aside className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-5 shadow-sm max-h-[620px] overflow-y-auto">
           {!selected ? (
             <div className="text-sm text-[#0F3D40]/80 space-y-2">
               <h2 className="text-base font-bold text-[#0F3D40]">Node inspector</h2>
-              <p>Click any source, author, or memory node on the map to inspect details, pin/unpin, edit, or start a scoped recall chat.</p>
+              <p>
+                Click any source, author, or memory node on the map to inspect details, ask across all notes by an author (combined), or pick an individual note.
+              </p>
               <div className="pt-2 space-y-1.5 text-xs">
                 <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#71C9CE] border border-[#0F3D40]" /> Source</div>
                 <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#A6E3E9] border border-[#0F3D40]" /> Author / Speaker</div>
@@ -331,7 +359,7 @@ export function MapPage() {
                       <p><span className="font-semibold">Connected notes:</span> {selected.note_count}</p>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-2 pt-2">
+                  <div className="flex flex-wrap gap-2 pt-1">
                     {selected.note_id && (
                       <>
                         <button
@@ -355,9 +383,47 @@ export function MapPage() {
                       onClick={() => askAboutNode(selected)}
                       className="rounded-xl bg-[#71C9CE] px-3.5 py-2 text-xs font-bold text-[#0F3D40] hover:bg-[#A6E3E9]"
                     >
-                      Ask about this
+                      {selected.kind === 'author'
+                        ? `Ask combined (${selected.note_count || 1} notes)`
+                        : selected.kind === 'source'
+                          ? `Ask about this source (${selected.note_count || 1})`
+                          : 'Ask about this note'}
                     </button>
                   </div>
+
+                  {selected.connected_notes && selected.connected_notes.length > 0 && (
+                    <div className="pt-3 border-t border-[#A6E3E9] space-y-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wide opacity-80">
+                        Individual notes
+                      </h3>
+                      {selected.connected_notes.map((cn) => (
+                        <div
+                          key={cn.id}
+                          className="rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] p-3 text-xs space-y-1.5"
+                        >
+                          <div className="font-bold text-[#0F3D40]">{cn.title}</div>
+                          <p className="text-[#0F3D40]/80">{cn.excerpt}</p>
+                          <div className="text-[11px] opacity-70">{cn.created_at_local}</div>
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => askAboutIndividualNote(cn.id, cn.title)}
+                              className="rounded-lg bg-[#71C9CE] px-2.5 py-1 font-bold text-[#0F3D40] hover:bg-[#A6E3E9]"
+                            >
+                              Ask about this note
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteId(cn.id)}
+                              className="rounded-lg border border-[#A6E3E9] bg-[#CBF1F5] px-2.5 py-1 font-semibold hover:bg-[#A6E3E9]"
+                            >
+                              Edit
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </div>

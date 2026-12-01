@@ -1,7 +1,9 @@
 import type {
   HabitStats,
+  ManualCaptureDetails,
   MapResponse,
   Note,
+  NoteFacets,
   NoteRevision,
   RecallResponse,
   SocialLink,
@@ -161,16 +163,34 @@ export const api = {
     });
   },
 
-  captureNote(raw_text: string): Promise<{ note: Note }> {
+  captureNote(
+    raw_text: string,
+    options?: { manual_details?: ManualCaptureDetails; defer_enrichment?: boolean },
+  ): Promise<{ note: Note }> {
     return apiFetch('/api/notes', {
       method: 'POST',
-      body: JSON.stringify({ raw_text }),
+      body: JSON.stringify({
+        raw_text,
+        manual_details: options?.manual_details,
+        defer_enrichment: options?.defer_enrichment ?? false,
+      }),
     });
   },
 
-  listNotes(params?: { q?: string; trash?: boolean }): Promise<{ total: number; notes: Note[] }> {
+  getNoteFacets(): Promise<NoteFacets> {
+    return apiFetch('/api/notes/facets');
+  },
+
+  retryEnrichment(noteId: string): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}/retry-enrichment`, {
+      method: 'POST',
+    });
+  },
+
+  listNotes(params?: { q?: string; author?: string; trash?: boolean }): Promise<{ total: number; notes: Note[] }> {
     const sp = new URLSearchParams();
     if (params?.q) sp.set('q', params.q);
+    if (params?.author) sp.set('author', params.author);
     if (params?.trash) sp.set('trash', 'true');
     const qs = sp.toString();
     return apiFetch(`/api/notes${qs ? `?${qs}` : ''}`);

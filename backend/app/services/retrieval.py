@@ -418,7 +418,7 @@ def answer_recall_query(
         db,
         user,
         query,
-        limit=6,
+        limit=12 if scope_type in ("author", "source", "topic") else 6,
         scope_type=scope_type,
         scope_value=scope_value,
         scope_note_id=scope_note_id,

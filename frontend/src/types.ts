@@ -81,6 +81,33 @@ export interface RecallResponse {
   llm_degraded?: boolean;
 }
 
+export interface NoteFacets {
+  titles: string[];
+  authors: string[];
+  sources: string[];
+  source_types: string[];
+  topics: string[];
+}
+
+export interface ManualCaptureDetails {
+  title?: string;
+  note_type?: string;
+  author_or_speaker?: string;
+  source_title?: string;
+  source_type?: string;
+  topics?: string[];
+  importance?: number;
+}
+
+export interface ConnectedNoteSummary {
+  id: string;
+  title: string;
+  excerpt: string;
+  author_or_speaker?: string | null;
+  source_title?: string | null;
+  created_at_local: string;
+}
+
 export interface MapNode {
   id: string;
   kind: 'author' | 'source' | 'note' | 'cluster';
@@ -100,6 +127,7 @@ export interface MapNode {
   created_at_local?: string;
   updated_at_local?: string | null;
   note_count?: number;
+  connected_notes?: ConnectedNoteSummary[];
   count?: number;
   cluster_kind?: string;
   items?: { id: string; label: string }[];

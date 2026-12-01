@@ -172,7 +172,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
           <button
             type="submit"
             disabled={saving}
-            className="rounded-xl bg-[#71C9CE] px-6 py-2.5 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition disabled:opacity-60"
+            className="rounded-xl bg-[#FF2E63] px-6 py-2.5 font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.45)] hover:bg-[#e02454] transition disabled:opacity-60"
           >
             {saving ? 'Saving...' : 'Save'}
           </button>

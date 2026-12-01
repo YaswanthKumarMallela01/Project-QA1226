@@ -165,9 +165,12 @@ export function RecallPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <section className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-6 shadow-sm space-y-4">
+      <section className="glass-panel rounded-3xl border border-[#A6E3E9] p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.22)] space-y-4">
         <div>
-          <h1 className="text-xl font-bold">Recall from your memory</h1>
+          <div className="flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#FF2E63]" />
+            <h1 className="text-xl font-extrabold tracking-tight">Recall from your memory</h1>
+          </div>
           <p className="mt-1 text-sm text-[#0F3D40]/80">
             Search across all memories, combine all notes by an author, or ask about a single individual note.
           </p>
@@ -299,7 +302,7 @@ export function RecallPage() {
             <button
               type="submit"
               disabled={loading || !query.trim()}
-              className="rounded-2xl bg-[#71C9CE] px-6 py-3 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition disabled:opacity-50"
+              className="rounded-2xl bg-[#FF2E63] px-6 py-3 font-bold text-white shadow-[0_6px_18px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-45 disabled:shadow-none"
             >
               {loading ? 'Searching...' : 'Ask memory'}
             </button>

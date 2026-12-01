@@ -90,6 +90,7 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
 
             page.get_by_role("button", name="Save memory").click()
             page.get_by_test_id("rag-pipeline").wait_for(state="visible", timeout=5000)
+            page.get_by_text("100%").wait_for(state="visible", timeout=10000)
             card = page.get_by_test_id("memory-card")
             card.wait_for(state="visible", timeout=10000)
             assert "You fall to the level of your systems." in card.inner_text()
@@ -109,7 +110,7 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
                 state="visible", timeout=10000
             )
 
-            # 4. Recall chat (fuzzy + Combined by author)
+            # 4. Recall chat (fuzzy + Combined by author), then return to Capture and verify session state persists!
             page.get_by_role("link", name="Recall").click()
             page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").fill(
                 "levl of your systms"
@@ -125,6 +126,19 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page.locator("blockquote", has_text="Consistency compounds quietly over time.").first.wait_for(
                 state="visible", timeout=10000
             )
+
+            # Return to Capture tab in same browser session -> cards & pipeline stay visible!
+            page.get_by_role("link", name="Capture").click()
+            page.get_by_text("Captured in this session (2)").wait_for(state="visible", timeout=5000)
+            page.locator("blockquote", has_text="You fall to the level of your systems.").first.wait_for(
+                state="visible", timeout=5000
+            )
+
+            # Simulating closing the tab and reopening the link in a fresh tab (no sessionStorage) clears Capture view
+            page2 = context.new_page()
+            page2.goto(base_url, wait_until="networkidle")
+            assert page2.get_by_text("Captured in this session").count() == 0
+            page2.close()
 
             # 5. Memory Map & Profile verification
             page.get_by_role("link", name="Memory Map").click()

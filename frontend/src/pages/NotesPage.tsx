@@ -134,7 +134,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
                         <button
                           type="button"
                           onClick={() => void handlePermanentDelete(n.id)}
-                          className="rounded-xl border border-[#0F3D40] bg-[#E3FDFD] px-3 py-1.5 text-xs font-bold"
+                          className="rounded-xl bg-[#FF2E63] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#e02454]"
                         >
                           Confirm Delete Permanently
                         </button>

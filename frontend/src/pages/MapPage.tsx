@@ -82,11 +82,11 @@ export function MapPage() {
       } else if (node.kind === 'cluster') {
         ctx.fillStyle = '#E3FDFD';
       } else {
-        ctx.fillStyle = node.is_pinned ? '#0F3D40' : '#CBF1F5';
+        ctx.fillStyle = node.is_pinned ? '#FF2E63' : '#CBF1F5';
       }
       ctx.fill();
       ctx.lineWidth = node.id === selected?.id ? 2.5 / globalScale : 1.2 / globalScale;
-      ctx.strokeStyle = '#0F3D40';
+      ctx.strokeStyle = node.id === selected?.id ? '#FF2E63' : '#0F3D40';
       ctx.stroke();
 
       const showLabel = globalScale >= 0.7 || node.kind !== 'note' || node.is_pinned;
@@ -305,7 +305,7 @@ export function MapPage() {
                 <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#71C9CE] border border-[#0F3D40]" /> Source</div>
                 <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#A6E3E9] border border-[#0F3D40]" /> Author / Speaker</div>
                 <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#CBF1F5] border border-[#0F3D40]" /> Important Memory</div>
-                <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#0F3D40]" /> Pinned Memory</div>
+                <div className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-[#FF2E63] border border-[#0F3D40]" /> Pinned Memory</div>
               </div>
             </div>
           ) : (

@@ -153,7 +153,10 @@ class GoogleGenAIProvider(GeminiProvider):
         if not self.settings.gemini_api_key.strip():
             raise GeminiUnavailableError("GEMINI_API_KEY is not configured.")
         if self._client is None:
-            self._client = genai.Client(api_key=self.settings.gemini_api_key.strip())
+            self._client = genai.Client(
+                api_key=self.settings.gemini_api_key.strip(),
+                http_options=types.HttpOptions(timeout=15000),
+            )
         return self._client
 
     def _generate_with_fallback(self, contents: str, config: types.GenerateContentConfig):
@@ -163,19 +166,35 @@ class GoogleGenAIProvider(GeminiProvider):
         ]
         last_exc: Exception | None = None
         for idx, model_name in enumerate(candidates):
+            # Disable deep thinking on Flash models that support thinking_budget=0 for ~1s capture latency
+            call_cfg = config.model_copy()
+            if "lite" not in model_name:
+                call_cfg.thinking_config = types.ThinkingConfig(thinking_budget=0)
             try:
                 return client.models.generate_content(
                     model=model_name,
                     contents=contents,
-                    config=config,
+                    config=call_cfg,
                 )
             except Exception as exc:
                 last_exc = exc
-                if _is_retryable_model_error(exc) and idx < len(candidates) - 1:
+                # Retry without thinking_config if a model rejects thinking_budget=0
+                if "invalid argument" in str(exc).lower() and call_cfg.thinking_config is not None:
+                    try:
+                        no_think_cfg = config.model_copy()
+                        no_think_cfg.thinking_config = None
+                        return client.models.generate_content(
+                            model=model_name,
+                            contents=contents,
+                            config=no_think_cfg,
+                        )
+                    except Exception as inner_exc:
+                        last_exc = inner_exc
+                if _is_retryable_model_error(last_exc) and idx < len(candidates) - 1:
                     logger.warning(
                         "Gemini model %s unavailable (%s); falling back to %s",
                         model_name,
-                        str(exc)[:120],
+                        str(last_exc)[:120],
                         candidates[idx + 1],
                     )
                     continue

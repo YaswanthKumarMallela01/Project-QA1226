@@ -174,10 +174,15 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
   };
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-[#E3FDFD] px-4 py-10 text-[#0F3D40]">
-      <div className="w-full max-w-md rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-8 shadow-md">
+    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-10 text-[#0F3D40]">
+      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5]/95 shadow-[0_18px_42px_-16px_rgba(15,61,64,0.28)]">
+        <div className="h-1.5 w-full bg-gradient-to-r from-[#71C9CE] via-[#FF2E63] to-[#71C9CE]" />
+        <div className="p-8">
         <div className="text-center mb-6">
-          <h1 className="text-2xl font-bold tracking-tight text-[#0F3D40]">Project -QA1226</h1>
+          <div className="mx-auto mb-3 inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FF2E63] text-white font-black shadow-sm">
+            ✦
+          </div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#0F3D40]">Project -QA1226</h1>
           <p className="mt-1.5 text-sm text-[#0F3D40]/80">
             A calm, local-first personal memory space.
           </p>
@@ -264,7 +269,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-xl bg-[#71C9CE] py-2.5 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition disabled:opacity-60"
+              className="w-full rounded-xl bg-[#FF2E63] py-2.5 font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.45)] hover:bg-[#e02454] transition disabled:opacity-60"
             >
               {submitting ? 'Signing in...' : 'Sign in'}
             </button>
@@ -329,7 +334,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-xl bg-[#71C9CE] py-2.5 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition disabled:opacity-60"
+              className="w-full rounded-xl bg-[#FF2E63] py-2.5 font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.45)] hover:bg-[#e02454] transition disabled:opacity-60"
             >
               {submitting ? 'Creating account...' : 'Create account'}
             </button>
@@ -467,6 +472,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
             </button>
           </form>
         )}
+      </div>
       </div>
 
       <p className="mt-6 max-w-md text-center text-xs text-[#0F3D40]/75">

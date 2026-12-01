@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Clock, Loader2, Send, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { api } from '../api';
 import { MemoryCard } from '../components/MemoryCard';
 import { NoteEditorModal } from '../components/NoteEditorModal';
@@ -33,6 +34,49 @@ function makeInitialStages(): Record<string, StageItemState> {
   );
 }
 
+function makeCompletedStages(note: Note): Record<string, StageItemState> {
+  return {
+    Saving: {
+      status: 'completed',
+      detail: `Raw note committed with SHA-256 checksum (${note.raw_text.length.toLocaleString()} chars).`,
+    },
+    Embedding: {
+      status: 'completed',
+      detail: 'Vector embeddings computed and stored.',
+    },
+    'Extracting details': {
+      status: 'completed',
+      detail: `Title: ${note.title || '—'} · Author: ${note.author_or_speaker || 'Not mentioned'} · Source: ${
+        note.source_title || 'Not mentioned'
+      }`,
+    },
+    'Linking to your memory map': {
+      status: 'completed',
+      detail: 'Knowledge graph nodes and hybrid search indexes updated.',
+    },
+    Stored: {
+      status: 'completed',
+      detail: 'All embeddings, extracted details, and graph links stored.',
+    },
+  };
+}
+
+interface CaptureSessionState {
+  sessionNotes: Note[];
+  activeNoteId: string | null;
+  pipelineVisible: boolean;
+  processing: boolean;
+  stageStates: Record<string, StageItemState>;
+  showManualFields: boolean;
+  manualAuthor: string;
+  manualTitle: string;
+  manualSource: string;
+  manualSourceType: string;
+  manualNoteType: string;
+  manualTopics: string;
+  manualImportance: string;
+}
+
 interface CapturePageProps {
   user: UserInfo;
   onNoteSaved: () => void;
@@ -40,9 +84,23 @@ interface CapturePageProps {
 
 export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
   const draftKey = `qa1226_draft_${user.id}`;
+  const sessionKey = `qa1226_capture_session_${user.id}`;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const retryTimerRef = useRef<number | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const esRef = useRef<EventSource | null>(null);
   const textRef = useRef<string>('');
+
+  const readSessionState = (): Partial<CaptureSessionState> => {
+    try {
+      const raw = window.sessionStorage.getItem(sessionKey);
+      return raw ? (JSON.parse(raw) as Partial<CaptureSessionState>) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const initialSession = readSessionState();
 
   const [text, setText] = useState<string>(() => {
     try {
@@ -60,22 +118,83 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
     source_types: [],
     topics: [],
   });
-  const [showManualFields, setShowManualFields] = useState(false);
-  const [manualAuthor, setManualAuthor] = useState('');
-  const [manualTitle, setManualTitle] = useState('');
-  const [manualSource, setManualSource] = useState('');
-  const [manualSourceType, setManualSourceType] = useState('');
-  const [manualNoteType, setManualNoteType] = useState('');
-  const [manualTopics, setManualTopics] = useState('');
-  const [manualImportance, setManualImportance] = useState('');
+
+  const [showManualFields, setShowManualFields] = useState<boolean>(
+    Boolean(initialSession.showManualFields),
+  );
+  const [manualAuthor, setManualAuthor] = useState<string>(initialSession.manualAuthor || '');
+  const [manualTitle, setManualTitle] = useState<string>(initialSession.manualTitle || '');
+  const [manualSource, setManualSource] = useState<string>(initialSession.manualSource || '');
+  const [manualSourceType, setManualSourceType] = useState<string>(
+    initialSession.manualSourceType || '',
+  );
+  const [manualNoteType, setManualNoteType] = useState<string>(initialSession.manualNoteType || '');
+  const [manualTopics, setManualTopics] = useState<string>(initialSession.manualTopics || '');
+  const [manualImportance, setManualImportance] = useState<string>(
+    initialSession.manualImportance || '',
+  );
 
   const [saving, setSaving] = useState(false);
-  const [processing, setProcessing] = useState(false);
+  const [processing, setProcessing] = useState<boolean>(Boolean(initialSession.processing));
   const [retryStatus, setRetryStatus] = useState<string | null>(null);
-  const [pipelineVisible, setPipelineVisible] = useState(false);
-  const [stageStates, setStageStates] = useState<Record<string, StageItemState>>(makeInitialStages);
-  const [savedCard, setSavedCard] = useState<Note | null>(null);
+  const [pipelineVisible, setPipelineVisible] = useState<boolean>(
+    Boolean(initialSession.pipelineVisible),
+  );
+  const [stageStates, setStageStates] = useState<Record<string, StageItemState>>(
+    () => initialSession.stageStates || makeInitialStages(),
+  );
+  const [sessionNotes, setSessionNotes] = useState<Note[]>(() => initialSession.sessionNotes || []);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(
+    initialSession.activeNoteId || null,
+  );
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+
+  // Mirror current-tab Capture session state into sessionStorage (persists across tab switches, clears when browser tab closes)
+  useEffect(() => {
+    try {
+      const payload: CaptureSessionState = {
+        sessionNotes,
+        activeNoteId,
+        pipelineVisible,
+        processing,
+        stageStates,
+        showManualFields,
+        manualAuthor,
+        manualTitle,
+        manualSource,
+        manualSourceType,
+        manualNoteType,
+        manualTopics,
+        manualImportance,
+      };
+      window.sessionStorage.setItem(sessionKey, JSON.stringify(payload));
+    } catch {
+      // ignore storage failure
+    }
+  }, [
+    sessionKey,
+    sessionNotes,
+    activeNoteId,
+    pipelineVisible,
+    processing,
+    stageStates,
+    showManualFields,
+    manualAuthor,
+    manualTitle,
+    manualSource,
+    manualSourceType,
+    manualNoteType,
+    manualTopics,
+    manualImportance,
+  ]);
+
+  const upsertSessionNote = useCallback((note: Note) => {
+    setSessionNotes((prev) => {
+      const exists = prev.some((item) => item.id === note.id);
+      if (!exists) return [note, ...prev];
+      return prev.map((item) => (item.id === note.id ? note : item));
+    });
+  }, []);
 
   const loadFacets = useCallback(() => {
     void api
@@ -84,15 +203,89 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
       .catch(() => {});
   }, []);
 
+  const finishWithNote = useCallback(
+    (note: Note) => {
+      upsertSessionNote(note);
+      if (note.enrichment_status === 'completed') {
+        setStageStates(makeCompletedStages(note));
+        setProcessing(false);
+        if (pollTimerRef.current) {
+          window.clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        loadFacets();
+        onNoteSaved();
+      }
+    },
+    [loadFacets, onNoteSaved, upsertSessionNote],
+  );
+
+  // When returning to Capture tab during the same session, refresh cards (sync edits/trash) & resume polling if still processing
   useEffect(() => {
     textareaRef.current?.focus();
     loadFacets();
+
+    if (sessionNotes.length > 0) {
+      void Promise.all(
+        sessionNotes.map((sn) =>
+          api
+            .getNote(sn.id)
+            .then((r) => (r.note.deleted_at ? null : r.note))
+            .catch(() => sn),
+        ),
+      ).then((refreshed) => {
+        const activeList = refreshed.filter((x): x is Note => x !== null);
+        setSessionNotes(activeList);
+        if (activeNoteId) {
+          const active = activeList.find((x) => x.id === activeNoteId);
+          if (active && active.enrichment_status === 'completed') {
+            setStageStates(makeCompletedStages(active));
+            setProcessing(false);
+          }
+        }
+      });
+    }
+
     return () => {
-      if (retryTimerRef.current) {
-        window.clearTimeout(retryTimerRef.current);
-      }
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+      if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
+      if (esRef.current) esRef.current.close();
     };
-  }, [loadFacets]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Fast safety poll while processing so UI never gets stuck if an SSE event is missed
+  useEffect(() => {
+    if (!processing || !activeNoteId) return;
+    const idToPoll = activeNoteId;
+    const timer = window.setInterval(() => {
+      void api
+        .getNote(idToPoll)
+        .then((res) => {
+          if (res.note.enrichment_status === 'completed') {
+            esRef.current?.close();
+            finishWithNote(res.note);
+          } else if (res.note.enrichment_status === 'pending' && res.note.enrichment_error) {
+            esRef.current?.close();
+            upsertSessionNote(res.note);
+            setProcessing(false);
+            setStageStates((prev) => ({
+              ...prev,
+              Stored: {
+                status: 'pending',
+                detail: 'Raw note safely stored; AI extraction queued for automatic retry.',
+              },
+            }));
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    pollTimerRef.current = timer;
+    return () => {
+      window.clearInterval(timer);
+      pollTimerRef.current = null;
+    };
+  }, [processing, activeNoteId, finishWithNote, upsertSessionNote]);
 
   // Global "/" shortcut focuses the writing box when not typing in another field
   useEffect(() => {
@@ -157,9 +350,12 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
 
   const subscribeToProgress = useCallback(
     (initialNote: Note) => {
-      setSavedCard(initialNote);
+      esRef.current?.close();
+      upsertSessionNote(initialNote);
+      setActiveNoteId(initialNote.id);
       setPipelineVisible(true);
       setProcessing(true);
+
       const init = makeInitialStages();
       init.Saving = {
         status: 'completed',
@@ -175,9 +371,11 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
         const es = new EventSource(`/api/notes/${initialNote.id}/stream?start=1`, {
           withCredentials: true,
         });
+        esRef.current = es;
         es.addEventListener('progress', (event) => {
           try {
-            const data = JSON.parse((event as MessageEvent).data);
+            const rawParsed = JSON.parse((event as MessageEvent).data);
+            const data = typeof rawParsed === 'string' ? JSON.parse(rawParsed) : rawParsed;
             const stage = data.stage as string | undefined;
             const status = (data.status || 'in_progress') as StageStatus;
             const detail = data.detail as string | undefined;
@@ -192,11 +390,21 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
               }));
             }
             if (data.note) {
-              setSavedCard(data.note);
+              upsertSessionNote(data.note);
             }
             if (stage === 'Stored') {
               es.close();
               setProcessing(false);
+              if (data.note && data.note.enrichment_status === 'completed') {
+                setStageStates((prev) => ({
+                  ...makeCompletedStages(data.note),
+                  ...prev,
+                  Stored: {
+                    status: 'completed',
+                    detail: detail || 'All embeddings, extracted details, and graph links stored.',
+                  },
+                }));
+              }
               loadFacets();
               onNoteSaved();
             }
@@ -206,23 +414,12 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
         });
         es.onerror = () => {
           es.close();
-          setProcessing(false);
           void api
             .getNote(initialNote.id)
             .then((res) => {
-              setSavedCard(res.note);
-              setStageStates((prev) => ({
-                ...prev,
-                Stored: {
-                  status: res.note.enrichment_status === 'completed' ? 'completed' : 'pending',
-                  detail:
-                    res.note.enrichment_status === 'completed'
-                      ? 'All derived metadata & embeddings stored.'
-                      : 'Raw note safely stored; AI extraction queued for retry.',
-                },
-              }));
-              loadFacets();
-              onNoteSaved();
+              if (res.note.enrichment_status === 'completed') {
+                finishWithNote(res.note);
+              }
             })
             .catch(() => {});
         };
@@ -231,7 +428,7 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
         onNoteSaved();
       }
     },
-    [loadFacets, onNoteSaved],
+    [finishWithNote, loadFacets, onNoteSaved, upsertSessionNote],
   );
 
   const attemptSave = useCallback(
@@ -286,14 +483,27 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
     subscribeToProgress(note);
   };
 
+  const clearSessionDisplay = () => {
+    setSessionNotes([]);
+    setPipelineVisible(false);
+    setActiveNoteId(null);
+    setProcessing(false);
+    setStageStates(makeInitialStages());
+  };
+
   const completedCount = STAGES.filter((s) => stageStates[s]?.status === 'completed').length;
   const progressPct = Math.round((completedCount / STAGES.length) * 100);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <section className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-6 sm:p-8 shadow-sm">
+      <section className="glass-panel rounded-3xl border border-[#A6E3E9] p-6 sm:p-8 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.25)]">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h1 className="text-xl font-bold text-[#0F3D40]">Capture a memory</h1>
+          <div className="flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-full bg-[#FF2E63]" />
+            <h1 className="text-xl font-extrabold tracking-tight text-[#0F3D40]">
+              Capture a memory
+            </h1>
+          </div>
           <span className="text-xs text-[#0F3D40]/75">
             Press <kbd className="rounded bg-[#E3FDFD] px-1.5 py-0.5 border border-[#A6E3E9]">/</kbd> to focus ·{' '}
             <kbd className="rounded bg-[#E3FDFD] px-1.5 py-0.5 border border-[#A6E3E9]">Enter</kbd> for newline ·{' '}
@@ -310,21 +520,25 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
             rows={5}
             onChange={(e) => updateDraft(e.target.value)}
             placeholder="Write a thought, quote, podcast insight, or idea (you can mention the author & source inside your note, or fill optional details below)..."
-            className="w-full resize-y rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD] p-4 text-base leading-relaxed text-[#0F3D40] placeholder:text-[#0F3D40]/50 focus:border-[#71C9CE] focus:outline-none focus:ring-2 focus:ring-[#71C9CE]/40"
+            className="w-full resize-y rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD] p-4 text-base leading-relaxed text-[#0F3D40] placeholder:text-[#0F3D40]/50 focus:border-[#FF2E63]/60 focus:outline-none focus:ring-2 focus:ring-[#FF2E63]/20 shadow-inner"
           />
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setShowManualFields((v) => !v)}
-              className="rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3.5 py-1.5 text-xs font-semibold text-[#0F3D40] hover:bg-[#A6E3E9]/60 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3.5 py-1.5 text-xs font-bold text-[#0F3D40] hover:border-[#FF2E63]/40 hover:bg-[#A6E3E9]/50 transition"
             >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF2E63]" />
               {showManualFields ? 'Hide manual details' : '+ Add details manually (optional)'}
             </button>
-            <div className="flex items-center gap-3 text-xs text-[#0F3D40]/80">
+            <div className="flex items-center gap-3 text-xs text-[#0F3D40]/80 font-medium">
               <span>{text.length.toLocaleString()} / 10,000</span>
               {retryStatus && (
-                <span role="status" className="rounded-full bg-[#E3FDFD] border border-[#A6E3E9] px-3 py-1 font-semibold">
+                <span
+                  role="status"
+                  className="rounded-full bg-[#FF2E63]/10 border border-[#FF2E63]/40 px-3 py-1 font-bold text-[#0F3D40]"
+                >
                   {retryStatus}
                 </span>
               )}
@@ -332,7 +546,7 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
           </div>
 
           {showManualFields && (
-            <div className="mt-4 rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD]/90 p-4 space-y-3">
+            <div className="mt-4 rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD]/95 p-4 space-y-3">
               <p className="text-xs text-[#0F3D40]/80">
                 Optional: use this if the author, source, or title isn&apos;t written inside your note text. Existing registered names appear as selectable suggestions.
               </p>
@@ -353,9 +567,11 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
                 ))}
               </datalist>
               <datalist id="cap-source-types-list">
-                {['book', 'podcast', 'video', 'article', 'conversation', ...facets.source_types].map((st) => (
-                  <option key={st} value={st} />
-                ))}
+                {['book', 'podcast', 'video', 'article', 'conversation', ...facets.source_types].map(
+                  (st) => (
+                    <option key={st} value={st} />
+                  ),
+                )}
               </datalist>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -420,7 +636,10 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-xs font-semibold mb-1" htmlFor="manual-source-type">
+                    <label
+                      className="block text-xs font-semibold mb-1"
+                      htmlFor="manual-source-type"
+                    >
                       Source type
                     </label>
                     <input
@@ -492,9 +711,10 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
             <button
               type="submit"
               disabled={!text.trim() || saving}
-              className="rounded-xl bg-[#71C9CE] px-6 py-2.5 text-sm font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition disabled:opacity-50 shadow-xs"
+              className="inline-flex items-center gap-2 rounded-2xl bg-[#FF2E63] px-6 py-2.5 text-sm font-bold text-white shadow-[0_6px_18px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-45 disabled:shadow-none"
             >
-              {saving ? 'Saving...' : 'Save memory'}
+              <Send className="h-4 w-4" />
+              <span>{saving ? 'Saving...' : 'Save memory'}</span>
             </button>
           </div>
         </form>
@@ -502,16 +722,21 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
         {pipelineVisible && (
           <div
             data-testid="rag-pipeline"
-            className="mt-5 rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD] p-5 space-y-3"
+            className="mt-5 rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD] p-5 space-y-3 shadow-xs"
             aria-live="polite"
           >
             <div className="flex items-center justify-between text-xs font-bold">
-              <span>{processing ? 'RAG pipeline running live...' : 'RAG pipeline summary'}</span>
-              <span>{progressPct}%</span>
+              <span className="inline-flex items-center gap-2">
+                <Sparkles className={`h-4 w-4 text-[#FF2E63] ${processing ? 'animate-spin' : ''}`} />
+                {processing ? 'RAG pipeline running live...' : 'RAG pipeline complete'}
+              </span>
+              <span className="rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-2.5 py-0.5">
+                {progressPct}%
+              </span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#CBF1F5]">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#CBF1F5]">
               <div
-                className="h-full rounded-full bg-[#71C9CE] transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-[#71C9CE] to-[#FF2E63] transition-all duration-300"
                 style={{ width: `${Math.max(12, progressPct)}%` }}
               />
             </div>
@@ -519,23 +744,18 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
             <ol className="space-y-2 pt-1">
               {STAGES.map((stage) => {
                 const info = stageStates[stage] || { status: 'waiting', detail: '' };
-                const badge =
-                  info.status === 'completed'
-                    ? '✓ Done'
-                    : info.status === 'in_progress'
-                      ? '● Running'
-                      : info.status === 'failed' || info.status === 'pending'
-                        ? '⏸ Pending'
-                        : '○ Waiting';
+                const isRunning = info.status === 'in_progress';
+                const isDone = info.status === 'completed';
+                const isPending = info.status === 'failed' || info.status === 'pending';
 
                 return (
                   <li
                     key={stage}
                     className={`flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs transition ${
-                      info.status === 'in_progress'
-                        ? 'border-[#71C9CE] bg-[#CBF1F5] shadow-xs'
-                        : info.status === 'completed'
-                          ? 'border-[#A6E3E9] bg-[#CBF1F5]/60'
+                      isRunning
+                        ? 'border-[#FF2E63]/50 bg-[#CBF1F5] shadow-xs'
+                        : isDone
+                          ? 'border-[#A6E3E9] bg-[#CBF1F5]/65'
                           : 'border-[#A6E3E9]/60 bg-[#E3FDFD]'
                     }`}
                   >
@@ -544,15 +764,31 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
                       <div className="text-[#0F3D40]/80">{info.detail}</div>
                     </div>
                     <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 font-semibold ${
-                        info.status === 'completed'
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ${
+                        isDone
                           ? 'bg-[#71C9CE] text-[#0F3D40]'
-                          : info.status === 'in_progress'
-                            ? 'bg-[#A6E3E9] text-[#0F3D40] animate-pulse'
-                            : 'bg-[#CBF1F5] text-[#0F3D40]/75'
+                          : isRunning
+                            ? 'bg-[#FF2E63] text-white'
+                            : isPending
+                              ? 'bg-[#FF2E63]/15 text-[#0F3D40] border border-[#FF2E63]/30'
+                              : 'bg-[#CBF1F5] text-[#0F3D40]/70'
                       }`}
                     >
-                      {badge}
+                      {isDone ? (
+                        <>
+                          <CheckCircle2 className="h-3 w-3" /> Done
+                        </>
+                      ) : isRunning ? (
+                        <>
+                          <Loader2 className="h-3 w-3 animate-spin" /> Running
+                        </>
+                      ) : isPending ? (
+                        <>
+                          <Clock className="h-3 w-3 text-[#FF2E63]" /> Pending
+                        </>
+                      ) : (
+                        'Waiting'
+                      )}
                     </span>
                   </li>
                 );
@@ -562,12 +798,32 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
         )}
       </section>
 
-      {savedCard && (
-        <MemoryCard
-          note={savedCard}
-          onEdit={(n) => setEditingNoteId(n.id)}
-          onRetryEnrichment={(n) => void handleRetryEnrichment(n)}
-        />
+      {sessionNotes.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0F3D40]/75">
+              Captured in this session ({sessionNotes.length})
+            </h2>
+            <button
+              type="button"
+              onClick={clearSessionDisplay}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#A6E3E9] bg-[#CBF1F5] px-3 py-1 text-xs font-semibold hover:border-[#FF2E63]/40 transition"
+              title="Hides cards from Capture view only; all notes remain safely saved in Notes."
+            >
+              <X className="h-3 w-3" />
+              Clear session view
+            </button>
+          </div>
+
+          {sessionNotes.map((note) => (
+            <MemoryCard
+              key={note.id}
+              note={note}
+              onEdit={(n) => setEditingNoteId(n.id)}
+              onRetryEnrichment={(n) => void handleRetryEnrichment(n)}
+            />
+          ))}
+        </section>
       )}
 
       {editingNoteId && (
@@ -576,7 +832,7 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
           initialTab="details"
           onClose={() => setEditingNoteId(null)}
           onUpdated={(updated) => {
-            setSavedCard(updated);
+            upsertSessionNote(updated);
             loadFacets();
             onNoteSaved();
           }}

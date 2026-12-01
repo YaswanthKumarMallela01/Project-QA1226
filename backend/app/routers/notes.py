@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import uuid
 from collections.abc import AsyncIterable
 
@@ -123,36 +122,40 @@ async def stream_note_progress(
 ) -> AsyncIterable[ServerSentEvent]:
     try:
         note = get_user_note(db, user.id, note_id, include_deleted=False)
+        nid = str(note.id)
+        note_status = note.enrichment_status
+        note_snapshot = note_to_dict(note, user.timezone)
     except NoteServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    finally:
+        # Release DB connection immediately before holding SSE stream open
+        db.close()
 
-    nid = str(note.id)
     history, queue = progress_bus.subscribe(nid)
 
-    # Trigger live enrichment right as the SSE subscriber attaches (for defer_enrichment=True or manual retry)
-    if start and note.enrichment_status in ("pending", "failed") and not progress_bus.is_running(nid):
-        asyncio.get_running_loop().run_in_executor(None, run_enrichment_background, note.id, False)
+    # Trigger live enrichment right as the SSE subscriber attaches
+    if start and note_status in ("pending", "failed") and not progress_bus.is_running(nid):
+        asyncio.get_running_loop().run_in_executor(None, run_enrichment_background, note_id, False)
 
     try:
         sent_stored = False
         for ev in history:
-            yield ServerSentEvent(event="progress", data=json.dumps(ev))
+            # ServerSentEvent.data automatically JSON-serializes dicts cleanly!
+            yield ServerSentEvent(event="progress", data=ev)
             if ev.get("stage") == "Stored":
                 sent_stored = True
 
-        if not sent_stored and note.enrichment_status == "completed" and not progress_bus.is_running(nid):
+        if not sent_stored and note_status == "completed" and not progress_bus.is_running(nid):
             yield ServerSentEvent(
                 event="progress",
-                data=json.dumps(
-                    {
-                        "stage": "Stored",
-                        "status": "completed",
-                        "enrichment_status": "completed",
-                        "note_id": nid,
-                        "detail": "All embeddings, extracted details, and graph links stored.",
-                        "note": note_to_dict(note, user.timezone),
-                    }
-                ),
+                data={
+                    "stage": "Stored",
+                    "status": "completed",
+                    "enrichment_status": "completed",
+                    "note_id": nid,
+                    "detail": "All embeddings, extracted details, and graph links stored.",
+                    "note": note_snapshot,
+                },
             )
             return
 
@@ -163,13 +166,13 @@ async def stream_note_progress(
             if await request.is_disconnected():
                 break
             try:
-                ev = await asyncio.wait_for(queue.get(), timeout=20.0)
+                ev = await asyncio.wait_for(queue.get(), timeout=15.0)
             except asyncio.TimeoutError:
                 yield ServerSentEvent(comment="keepalive")
                 continue
             if ev is None:
                 break
-            yield ServerSentEvent(event="progress", data=json.dumps(ev))
+            yield ServerSentEvent(event="progress", data=ev)
             if ev.get("stage") == "Stored":
                 break
     finally:

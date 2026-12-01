@@ -49,43 +49,52 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
     }
   };
 
+  const renderHabitItems = (compact = false) =>
+    stats ? (
+      <div
+        aria-label="Gentle cumulative progress"
+        className={`flex items-center gap-2 text-xs font-semibold text-[#0F3D40] ${
+          compact ? 'flex-wrap justify-center' : 'whitespace-nowrap'
+        }`}
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <CalendarHeart className="h-3.5 w-3.5 text-[#FF2E63]" />
+          <span>Days you&apos;ve written: {stats.days_written}</span>
+        </span>
+        <span className="text-[#0F3D40]/35" aria-hidden="true">
+          •
+        </span>
+        <span>Memories: {stats.total_memories}</span>
+        <span className="text-[#0F3D40]/35" aria-hidden="true">
+          •
+        </span>
+        <span>This week: {stats.this_week}</span>
+      </div>
+    ) : null;
+
   return (
     <div className="min-h-screen flex flex-col text-[#0F3D40]">
-      {/* Subtle signature top accent line */}
+      {/* Signature rose-teal top stripe */}
       <div className="h-1 w-full bg-gradient-to-r from-[#71C9CE] via-[#FF2E63] to-[#71C9CE]" />
 
-      <header className="sticky top-0 z-20 border-b border-[#A6E3E9] bg-[#E3FDFD]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="group inline-flex items-center gap-2 rounded-xl px-1.5 py-1 text-lg font-extrabold tracking-tight text-[#0F3D40] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63]"
-            >
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[#FF2E63] text-white shadow-xs transition group-hover:scale-105">
-                <Sparkles className="h-4 w-4" />
-              </span>
-              <span>Project -QA1226</span>
-            </Link>
-            {stats && (
-              <div
-                aria-label="Gentle cumulative progress"
-                className="hidden lg:flex items-center gap-2 text-xs font-semibold text-[#0F3D40]"
-              >
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-3 py-1 shadow-2xs">
-                  <CalendarHeart className="h-3.5 w-3.5 text-[#FF2E63]" />
-                  Days you&apos;ve written: {stats.days_written}
-                </span>
-                <span className="rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-3 py-1 shadow-2xs">
-                  Memories: {stats.total_memories}
-                </span>
-                <span className="rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-3 py-1 shadow-2xs">
-                  This week: {stats.this_week}
-                </span>
-              </div>
-            )}
-          </div>
+      <header className="sticky top-0 z-30 border-b border-[#A6E3E9]/90 bg-[#E3FDFD]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          {/* Left: Brand */}
+          <Link
+            to="/"
+            className="group inline-flex shrink-0 items-center gap-2.5 rounded-xl py-1 pr-2 text-base font-extrabold tracking-tight text-[#0F3D40] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] whitespace-nowrap"
+          >
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#FF2E63] to-[#ff527d] text-white shadow-sm shadow-[#FF2E63]/30 transition group-hover:scale-105">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <span>Project -QA1226</span>
+          </Link>
 
-          <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-1.5">
+          {/* Center: Unified segmented nav rail on md+ */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-1 rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/85 p-1 shadow-2xs"
+          >
             {navItems.map((item) => {
               const active = location.pathname === item.to;
               const Icon = item.icon;
@@ -93,61 +102,85 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className={`relative inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13px] font-bold whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] ${
                     active
-                      ? 'bg-[#71C9CE] text-[#0F3D40] shadow-xs'
-                      : 'text-[#0F3D40]/85 hover:bg-[#CBF1F5] hover:text-[#0F3D40]'
+                      ? 'bg-white text-[#0F3D40] shadow-xs ring-1 ring-[#FF2E63]/35'
+                      : 'text-[#0F3D40]/75 hover:bg-white/60 hover:text-[#0F3D40]'
                   }`}
                 >
-                  <Icon className={`h-4 w-4 ${active ? 'text-[#FF2E63]' : 'text-[#0F3D40]/70'}`} />
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#FF2E63]' : 'text-[#0F3D40]/65'}`} />
                   <span>{item.label}</span>
-                  {active && (
-                    <span className="absolute bottom-0.5 left-1/2 h-0.5 w-6 -translate-x-1/2 rounded-full bg-[#FF2E63]" />
-                  )}
+                  {active && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />}
                 </Link>
               );
             })}
+          </nav>
+
+          {/* Right: Cumulative stats (xl+) & Log out */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            {stats && (
+              <div className="hidden xl:flex items-center rounded-full border border-[#A6E3E9] bg-white/80 px-3.5 py-1.5 shadow-2xs">
+                {renderHabitItems(false)}
+              </div>
+            )}
             <button
               type="button"
               onClick={handleLogout}
               disabled={loggingOut}
-              className="ml-1 inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-[#CBF1F5] px-3 py-2 text-sm font-semibold text-[#0F3D40] hover:border-[#FF2E63]/50 hover:bg-[#A6E3E9] transition disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-3.5 py-1.5 text-[13px] font-bold text-[#0F3D40] shadow-2xs hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition whitespace-nowrap disabled:opacity-60"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>{loggingOut ? 'Leaving...' : 'Log out'}</span>
             </button>
-          </nav>
+          </div>
         </div>
 
+        {/* Clean mobile nav row */}
+        <nav
+          aria-label="Mobile navigation"
+          className="flex md:hidden items-center gap-1.5 overflow-x-auto border-t border-[#A6E3E9]/60 bg-[#CBF1F5]/50 px-4 py-2"
+        >
+          {navItems.map((item) => {
+            const active = location.pathname === item.to;
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold whitespace-nowrap transition ${
+                  active
+                    ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/35'
+                    : 'text-[#0F3D40]/75 hover:bg-white/60'
+                }`}
+              >
+                <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#FF2E63]' : 'text-[#0F3D40]/65'}`} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Clean balanced habit summary bar below navbar on viewports < xl */}
         {stats && (
-          <div className="mx-auto flex lg:hidden max-w-6xl flex-wrap gap-2 px-4 pb-2.5 text-xs font-semibold text-[#0F3D40]">
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-2.5 py-0.5">
-              <CalendarHeart className="h-3 w-3 text-[#FF2E63]" />
-              Days you&apos;ve written: {stats.days_written}
-            </span>
-            <span className="rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-2.5 py-0.5">
-              Memories: {stats.total_memories}
-            </span>
-            <span className="rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-2.5 py-0.5">
-              This week: {stats.this_week}
-            </span>
+          <div className="flex xl:hidden items-center justify-center border-t border-[#A6E3E9]/60 bg-white/55 px-4 py-1.5">
+            {renderHabitItems(true)}
           </div>
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {children}
       </main>
 
-      <footer className="border-t border-[#A6E3E9]/80 bg-[#CBF1F5]/60 py-4 text-center text-xs text-[#0F3D40]/80 px-4">
-        <p className="max-w-3xl mx-auto">
+      <footer className="border-t border-[#A6E3E9]/80 bg-white/65 py-4 text-center text-xs text-[#0F3D40]/75 px-4">
+        <p className="max-w-4xl mx-auto">
           Notes are processed by Google&apos;s Gemini API for embeddings and summaries. Signed in as{' '}
-          <span className="font-semibold text-[#0F3D40]">{user.name || user.email}</span> ({user.timezone}).
+          <span className="font-bold text-[#0F3D40]">{user.name || user.email}</span> ({user.timezone}).
           {' · '}
           <button
             type="button"
             onClick={() => void api.getStats()}
-            className="underline decoration-[#FF2E63]/60 hover:decoration-[#FF2E63]"
+            className="font-semibold underline decoration-[#FF2E63]/60 hover:decoration-[#FF2E63]"
           >
             Local-first memory vault
           </button>

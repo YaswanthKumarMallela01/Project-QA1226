@@ -50,8 +50,9 @@ export function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#E3FDFD] text-[#0F3D40] text-sm font-semibold">
-        Loading Project -QA1226...
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-[#0F3D40]">
+        <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#A6E3E9] border-t-[#FF2E63]" />
+        <span className="text-sm font-bold tracking-tight">Loading Project -QA1226...</span>
       </div>
     );
   }
@@ -64,7 +65,16 @@ export function App() {
     <BrowserRouter>
       <Layout user={user} stats={stats} onLogout={handleLogout}>
         <Routes>
-          <Route path="/" element={<CapturePage user={user} onNoteSaved={() => void refreshStats()} />} />
+          <Route
+            path="/"
+            element={
+              <CapturePage
+                user={user}
+                onNoteSaved={() => void refreshStats()}
+                onUserUpdated={(name) => setUser((prev) => (prev ? { ...prev, name } : prev))}
+              />
+            }
+          />
           <Route path="/recall" element={<RecallPage />} />
           <Route path="/map" element={<MapPage />} />
           <Route path="/notes" element={<NotesPage onNotesChanged={() => void refreshStats()} />} />

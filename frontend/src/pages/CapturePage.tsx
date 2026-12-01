@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clock, Loader2, Send, SlidersHorizontal, Sparkles, X } from 'lucide-react';
-import { api } from '../api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { ApiError, api } from '../api';
 import { MemoryCard } from '../components/MemoryCard';
 import { NoteEditorModal } from '../components/NoteEditorModal';
 import type { ManualCaptureDetails, Note, NoteFacets, UserInfo } from '../types';
@@ -61,6 +70,29 @@ function makeCompletedStages(note: Note): Record<string, StageItemState> {
   };
 }
 
+/**
+ * Detect first-person self-authorship ("I", "i", "my", "me", "I'm", "myself", etc.)
+ * outside quoted speech so personal thoughts auto-tag the account owner without modifying backend prompts.
+ */
+function detectFirstPersonSignal(rawText: string): boolean {
+  const withoutQuotes = rawText
+    .replace(/["“][^"”\n]*["”]/g, ' ')
+    .replace(/\bi\.e\./gi, ' ')
+    .replace(/\b(?:part|chapter|phase|step|vol|volume|level|war|version)\s+i\b/gi, ' ')
+    .trim();
+
+  if (!withoutQuotes) return false;
+
+  const hasExplicitOtherAttribution =
+    /(?:^|\n)\s*[—–-]\s*[A-Za-z]/.test(rawText) ||
+    /\b(?:speaker|author)\s*:\s*\S+/i.test(rawText) ||
+    /\b(?:quote\s+by|by|from)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*/.test(rawText);
+
+  if (hasExplicitOtherAttribution) return false;
+
+  return /\b(?:i|i['’]m|i['’]ve|i['’]d|i['’]ll|my|me|mine|myself)\b/i.test(withoutQuotes);
+}
+
 interface CaptureSessionState {
   sessionNotes: Note[];
   activeNoteId: string | null;
@@ -80,9 +112,10 @@ interface CaptureSessionState {
 interface CapturePageProps {
   user: UserInfo;
   onNoteSaved: () => void;
+  onUserUpdated?: (name: string) => void;
 }
 
-export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
+export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePageProps) {
   const draftKey = `qa1226_draft_${user.id}`;
   const sessionKey = `qa1226_capture_session_${user.id}`;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -134,6 +167,11 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
     initialSession.manualImportance || '',
   );
 
+  const [ignoreAutoAuthor, setIgnoreAutoAuthor] = useState(false);
+  const [quickName, setQuickName] = useState('');
+  const [savingQuickName, setSavingQuickName] = useState(false);
+  const [quickNameFeedback, setQuickNameFeedback] = useState<string | null>(null);
+
   const [saving, setSaving] = useState(false);
   const [processing, setProcessing] = useState<boolean>(Boolean(initialSession.processing));
   const [retryStatus, setRetryStatus] = useState<string | null>(null);
@@ -149,7 +187,14 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
   );
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
 
-  // Mirror current-tab Capture session state into sessionStorage (persists across tab switches, clears when browser tab closes)
+  const firstPersonDetected = useMemo(() => detectFirstPersonSignal(text), [text]);
+  const ownerName = (user.name || '').trim();
+  const autoSelfAuthor =
+    !manualAuthor.trim() && !ignoreAutoAuthor && firstPersonDetected && ownerName
+      ? ownerName
+      : undefined;
+
+  // Mirror Capture session state into sessionStorage (persists across tab switches, clears when browser tab closes)
   useEffect(() => {
     try {
       const payload: CaptureSessionState = {
@@ -220,7 +265,7 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
     [loadFacets, onNoteSaved, upsertSessionNote],
   );
 
-  // When returning to Capture tab during the same session, refresh cards (sync edits/trash) & resume polling if still processing
+  // Sync session cards & resume progress if returning to Capture in the same tab session
   useEffect(() => {
     textareaRef.current?.focus();
     loadFacets();
@@ -254,7 +299,7 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fast safety poll while processing so UI never gets stuck if an SSE event is missed
+  // Fast safety poll while processing so UI never stalls
   useEffect(() => {
     if (!processing || !activeNoteId) return;
     const idToPoll = activeNoteId;
@@ -306,6 +351,9 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
   const updateDraft = (next: string) => {
     setText(next);
     textRef.current = next;
+    if (!next.trim()) {
+      setIgnoreAutoAuthor(false);
+    }
     if (retryTimerRef.current) {
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
@@ -329,12 +377,16 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
     setManualNoteType('');
     setManualTopics('');
     setManualImportance('');
+    setIgnoreAutoAuthor(false);
   };
 
-  const buildManualDetails = (): ManualCaptureDetails | undefined => {
+  const buildManualDetails = (payloadText: string): ManualCaptureDetails | undefined => {
     const out: ManualCaptureDetails = {};
     if (manualTitle.trim()) out.title = manualTitle.trim();
-    if (manualAuthor.trim()) out.author_or_speaker = manualAuthor.trim();
+    const resolvedAuthor =
+      manualAuthor.trim() ||
+      (!ignoreAutoAuthor && ownerName && detectFirstPersonSignal(payloadText) ? ownerName : '');
+    if (resolvedAuthor) out.author_or_speaker = resolvedAuthor;
     if (manualSource.trim()) out.source_title = manualSource.trim();
     if (manualSourceType.trim()) out.source_type = manualSourceType.trim();
     if (manualNoteType.trim()) out.note_type = manualNoteType.trim();
@@ -346,6 +398,28 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
     if (parsedTopics.length > 0) out.topics = parsedTopics;
     if (manualImportance) out.importance = Number(manualImportance);
     return Object.keys(out).length > 0 ? out : undefined;
+  };
+
+  const handleSaveQuickName = async () => {
+    const cleaned = quickName.trim();
+    if (!cleaned) return;
+    setSavingQuickName(true);
+    setQuickNameFeedback(null);
+    try {
+      const profile = await api.getProfile();
+      await api.updateProfile({
+        name: cleaned,
+        about_me: profile.about_me || '',
+        social_links: profile.social_links || [],
+      });
+      onUserUpdated?.(cleaned);
+      setQuickName('');
+      setQuickNameFeedback(`Saved! Notes with "I / my" now auto-tag as ${cleaned}.`);
+    } catch (err) {
+      setQuickNameFeedback(err instanceof ApiError ? err.message : 'Could not save name.');
+    } finally {
+      setSavingQuickName(false);
+    }
   };
 
   const subscribeToProgress = useCallback(
@@ -442,7 +516,7 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
       setRetryStatus(null);
 
       try {
-        const manualDetails = buildManualDetails();
+        const manualDetails = buildManualDetails(payloadText);
         const res = await api.captureNote(payloadText, {
           manual_details: manualDetails,
           defer_enrichment: true,
@@ -469,7 +543,20 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [draftKey, manualAuthor, manualTitle, manualSource, manualSourceType, manualNoteType, manualTopics, manualImportance, onNoteSaved, subscribeToProgress],
+    [
+      draftKey,
+      manualAuthor,
+      manualTitle,
+      manualSource,
+      manualSourceType,
+      manualNoteType,
+      manualTopics,
+      manualImportance,
+      ignoreAutoAuthor,
+      ownerName,
+      onNoteSaved,
+      subscribeToProgress,
+    ],
   );
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -495,253 +582,344 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
   const progressPct = Math.round((completedCount / STAGES.length) * 100);
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      <section className="glass-panel rounded-3xl border border-[#A6E3E9] p-6 sm:p-8 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.25)]">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full bg-[#FF2E63]" />
-            <h1 className="text-xl font-extrabold tracking-tight text-[#0F3D40]">
-              Capture a memory
-            </h1>
-          </div>
-          <span className="text-xs text-[#0F3D40]/75">
-            Press <kbd className="rounded bg-[#E3FDFD] px-1.5 py-0.5 border border-[#A6E3E9]">/</kbd> to focus ·{' '}
-            <kbd className="rounded bg-[#E3FDFD] px-1.5 py-0.5 border border-[#A6E3E9]">Enter</kbd> for newline ·{' '}
-            Click <strong>Save memory</strong> to capture
-          </span>
-        </div>
-
-        <form onSubmit={handleSubmit}>
-          <textarea
-            ref={textareaRef}
-            aria-label="Write a thought, quote, or note"
-            value={text}
-            maxLength={10000}
-            rows={5}
-            onChange={(e) => updateDraft(e.target.value)}
-            placeholder="Write a thought, quote, podcast insight, or idea (you can mention the author & source inside your note, or fill optional details below)..."
-            className="w-full resize-y rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD] p-4 text-base leading-relaxed text-[#0F3D40] placeholder:text-[#0F3D40]/50 focus:border-[#FF2E63]/60 focus:outline-none focus:ring-2 focus:ring-[#FF2E63]/20 shadow-inner"
-          />
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setShowManualFields((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3.5 py-1.5 text-xs font-bold text-[#0F3D40] hover:border-[#FF2E63]/40 hover:bg-[#A6E3E9]/50 transition"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF2E63]" />
-              {showManualFields ? 'Hide manual details' : '+ Add details manually (optional)'}
-            </button>
-            <div className="flex items-center gap-3 text-xs text-[#0F3D40]/80 font-medium">
-              <span>{text.length.toLocaleString()} / 10,000</span>
-              {retryStatus && (
-                <span
-                  role="status"
-                  className="rounded-full bg-[#FF2E63]/10 border border-[#FF2E63]/40 px-3 py-1 font-bold text-[#0F3D40]"
-                >
-                  {retryStatus}
-                </span>
-              )}
+    <div className="mx-auto max-w-6xl space-y-8">
+      {/* Top workspace grid: Composer aligns cleanly beside Live RAG Pipeline when active */}
+      <div
+        className={`grid grid-cols-1 gap-6 items-start ${
+          pipelineVisible ? 'lg:grid-cols-12' : 'max-w-4xl mx-auto'
+        }`}
+      >
+        <section
+          className={`surface-card rounded-3xl border border-[#A6E3E9] p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] ${
+            pipelineVisible ? 'lg:col-span-7' : ''
+          }`}
+        >
+          {/* Aligned Header Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[#FF2E63]/12 text-[#FF2E63]">
+                <Sparkles className="h-4 w-4" />
+              </span>
+              <div>
+                <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40]">
+                  Capture a memory
+                </h1>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#0F3D40]/70">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded-md bg-[#E3FDFD] px-1.5 py-0.5 font-mono font-semibold border border-[#A6E3E9] text-[#0F3D40]">
+                  /
+                </kbd>
+                focus
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded-md bg-[#E3FDFD] px-1.5 py-0.5 font-mono font-semibold border border-[#A6E3E9] text-[#0F3D40]">
+                  Enter
+                </kbd>
+                newline
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Click Save memory</span>
             </div>
           </div>
 
-          {showManualFields && (
-            <div className="mt-4 rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD]/95 p-4 space-y-3">
-              <p className="text-xs text-[#0F3D40]/80">
-                Optional: use this if the author, source, or title isn&apos;t written inside your note text. Existing registered names appear as selectable suggestions.
-              </p>
+          <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+            <textarea
+              ref={textareaRef}
+              aria-label="Write a thought, quote, or note"
+              value={text}
+              maxLength={10000}
+              rows={6}
+              onChange={(e) => updateDraft(e.target.value)}
+              placeholder="Write a thought, quote, podcast insight, or idea (notes with I / i / my auto-tag as you, or fill optional details below)..."
+              className="w-full resize-y rounded-2xl border border-[#A6E3E9] bg-white p-4 text-[15px] leading-relaxed text-[#0F3D40] placeholder:text-[#0F3D40]/45 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10 shadow-2xs transition"
+            />
 
-              <datalist id="cap-authors-list">
-                {facets.authors.map((a) => (
-                  <option key={a} value={a} />
-                ))}
-              </datalist>
-              <datalist id="cap-titles-list">
-                {facets.titles.map((t) => (
-                  <option key={t} value={t} />
-                ))}
-              </datalist>
-              <datalist id="cap-sources-list">
-                {facets.sources.map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-              <datalist id="cap-source-types-list">
-                {['book', 'podcast', 'video', 'article', 'conversation', ...facets.source_types].map(
-                  (st) => (
-                    <option key={st} value={st} />
-                  ),
-                )}
-              </datalist>
+            {/* Live first-person detection feedback */}
+            {autoSelfAuthor && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FF2E63]/30 bg-[#FF2E63]/5 px-3.5 py-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F3D40]">
+                  <UserCheck className="h-3.5 w-3.5 text-[#FF2E63]" />
+                  First-person (&ldquo;I / my&rdquo;) detected — auto-tagging author as{' '}
+                  <strong className="text-[#FF2E63]">{autoSelfAuthor}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIgnoreAutoAuthor(true)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold text-[#0F3D40]/75 hover:bg-white transition"
+                >
+                  <X className="h-3 w-3" /> Ignore
+                </button>
+              </div>
+            )}
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold mb-1" htmlFor="manual-author">
-                    Author / Speaker
-                  </label>
+            {firstPersonDetected && !ownerName && !manualAuthor.trim() && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FF2E63]/35 bg-[#CBF1F5]/55 px-3.5 py-2.5 text-xs">
+                <span className="font-semibold text-[#0F3D40]">
+                  Detected &ldquo;I / my&rdquo; — set your name once so personal thoughts auto-tag as you:
+                </span>
+                <div className="flex items-center gap-1.5">
                   <input
-                    id="manual-author"
-                    list="cap-authors-list"
-                    value={manualAuthor}
-                    onChange={(e) => setManualAuthor(e.target.value)}
-                    placeholder="Pick registered author or type new"
-                    className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
+                    type="text"
+                    value={quickName}
+                    onChange={(e) => setQuickName(e.target.value)}
+                    placeholder="Your name"
+                    className="h-8 rounded-xl border border-[#A6E3E9] bg-white px-2.5 text-xs text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none"
                   />
-                  {facets.authors.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={savingQuickName || !quickName.trim()}
+                    onClick={() => void handleSaveQuickName()}
+                    className="h-8 rounded-xl bg-[#FF2E63] px-3 text-xs font-bold text-white hover:bg-[#e02454] disabled:opacity-50 transition"
+                  >
+                    {savingQuickName ? 'Saving...' : 'Save name'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {quickNameFeedback && (
+              <p className="text-xs font-semibold text-[#0F3D40] px-1">{quickNameFeedback}</p>
+            )}
+
+            {showManualFields && (
+              <div className="rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/45 p-4 space-y-3">
+                <p className="text-xs text-[#0F3D40]/80">
+                  Optional: fill details if the author, source, or title isn&apos;t inside your note. Existing registered names appear in the suggestions below.
+                </p>
+
+                <datalist id="cap-authors-list">
+                  {facets.authors.map((a) => (
+                    <option key={a} value={a} />
+                  ))}
+                </datalist>
+                <datalist id="cap-titles-list">
+                  {facets.titles.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+                <datalist id="cap-sources-list">
+                  {facets.sources.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
+                <datalist id="cap-source-types-list">
+                  {['book', 'podcast', 'video', 'article', 'conversation', ...facets.source_types].map(
+                    (st) => (
+                      <option key={st} value={st} />
+                    ),
+                  )}
+                </datalist>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold mb-1" htmlFor="manual-author">
+                      Author / Speaker
+                    </label>
+                    <input
+                      id="manual-author"
+                      list="cap-authors-list"
+                      value={manualAuthor}
+                      onChange={(e) => setManualAuthor(e.target.value)}
+                      placeholder="Pick registered author or type new"
+                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                    />
+                    {facets.authors.length > 0 && (
+                      <select
+                        aria-label="Select existing author"
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) setManualAuthor(e.target.value);
+                        }}
+                        className="mt-1.5 h-8 w-full rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 text-xs font-medium"
+                      >
+                        <option value="">Choose registered author...</option>
+                        {facets.authors.map((a) => (
+                          <option key={a} value={a}>
+                            {a}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1" htmlFor="manual-title">
+                      Title
+                    </label>
+                    <input
+                      id="manual-title"
+                      list="cap-titles-list"
+                      value={manualTitle}
+                      onChange={(e) => setManualTitle(e.target.value)}
+                      placeholder="Optional custom title"
+                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1" htmlFor="manual-source">
+                      Source title
+                    </label>
+                    <input
+                      id="manual-source"
+                      list="cap-sources-list"
+                      value={manualSource}
+                      onChange={(e) => setManualSource(e.target.value)}
+                      placeholder="Book, podcast, talk, or URL"
+                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-bold mb-1" htmlFor="manual-source-type">
+                        Source type
+                      </label>
+                      <input
+                        id="manual-source-type"
+                        list="cap-source-types-list"
+                        value={manualSourceType}
+                        onChange={(e) => setManualSourceType(e.target.value)}
+                        placeholder="book, podcast..."
+                        className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1" htmlFor="manual-note-type">
+                        Note type
+                      </label>
+                      <select
+                        id="manual-note-type"
+                        value={manualNoteType}
+                        onChange={(e) => setManualNoteType(e.target.value)}
+                        className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-2.5 text-sm focus:border-[#FF2E63] focus:outline-none"
+                      >
+                        <option value="">Auto-detect</option>
+                        <option value="thought">thought</option>
+                        <option value="quote">quote</option>
+                        <option value="podcast-note">podcast-note</option>
+                        <option value="video-note">video-note</option>
+                        <option value="idea">idea</option>
+                        <option value="other">other</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1" htmlFor="manual-topics">
+                      Topics (comma separated)
+                    </label>
+                    <input
+                      id="manual-topics"
+                      value={manualTopics}
+                      onChange={(e) => setManualTopics(e.target.value)}
+                      placeholder="e.g. systems, habits"
+                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1" htmlFor="manual-importance">
+                      Importance
+                    </label>
                     <select
-                      aria-label="Select existing author"
-                      value=""
-                      onChange={(e) => {
-                        if (e.target.value) setManualAuthor(e.target.value);
-                      }}
-                      className="mt-1 w-full rounded-lg border border-[#A6E3E9] bg-[#CBF1F5]/70 px-2.5 py-1 text-xs"
+                      id="manual-importance"
+                      value={manualImportance}
+                      onChange={(e) => setManualImportance(e.target.value)}
+                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
                     >
-                      <option value="">Choose registered author...</option>
-                      {facets.authors.map((a) => (
-                        <option key={a} value={a}>
-                          {a}
+                      <option value="">Auto-score (1-5)</option>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n} value={n}>
+                          {n} / 5
                         </option>
                       ))}
                     </select>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1" htmlFor="manual-title">
-                    Title
-                  </label>
-                  <input
-                    id="manual-title"
-                    list="cap-titles-list"
-                    value={manualTitle}
-                    onChange={(e) => setManualTitle(e.target.value)}
-                    placeholder="Optional custom title"
-                    className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1" htmlFor="manual-source">
-                    Source title
-                  </label>
-                  <input
-                    id="manual-source"
-                    list="cap-sources-list"
-                    value={manualSource}
-                    onChange={(e) => setManualSource(e.target.value)}
-                    placeholder="Book, podcast, talk, or URL"
-                    className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label
-                      className="block text-xs font-semibold mb-1"
-                      htmlFor="manual-source-type"
-                    >
-                      Source type
-                    </label>
-                    <input
-                      id="manual-source-type"
-                      list="cap-source-types-list"
-                      value={manualSourceType}
-                      onChange={(e) => setManualSourceType(e.target.value)}
-                      placeholder="book, podcast..."
-                      className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
-                    />
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1" htmlFor="manual-note-type">
-                      Note type
-                    </label>
-                    <select
-                      id="manual-note-type"
-                      value={manualNoteType}
-                      onChange={(e) => setManualNoteType(e.target.value)}
-                      className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
-                    >
-                      <option value="">Auto-detect</option>
-                      <option value="thought">thought</option>
-                      <option value="quote">quote</option>
-                      <option value="podcast-note">podcast-note</option>
-                      <option value="video-note">video-note</option>
-                      <option value="idea">idea</option>
-                      <option value="other">other</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1" htmlFor="manual-topics">
-                    Topics (comma separated)
-                  </label>
-                  <input
-                    id="manual-topics"
-                    value={manualTopics}
-                    onChange={(e) => setManualTopics(e.target.value)}
-                    placeholder="e.g. systems, habits"
-                    className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1" htmlFor="manual-importance">
-                    Importance
-                  </label>
-                  <select
-                    id="manual-importance"
-                    value={manualImportance}
-                    onChange={(e) => setManualImportance(e.target.value)}
-                    className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
-                  >
-                    <option value="">Auto-score (1-5)</option>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <option key={n} value={n}>
-                        {n} / 5
-                      </option>
-                    ))}
-                  </select>
                 </div>
               </div>
+            )}
+
+            {/* Single docked, evenly aligned action bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowManualFields((v) => !v)}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition ${
+                    showManualFields
+                      ? 'border-[#FF2E63]/50 bg-[#FF2E63]/10 text-[#0F3D40]'
+                      : 'border-[#A6E3E9] bg-[#E3FDFD] text-[#0F3D40] hover:border-[#FF2E63]/40 hover:bg-[#CBF1F5]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF2E63]" />
+                  {showManualFields ? 'Hide manual details' : '+ Add details manually (optional)'}
+                </button>
+                {retryStatus && (
+                  <span
+                    role="status"
+                    className="rounded-full bg-[#FF2E63]/10 border border-[#FF2E63]/40 px-3 py-1 text-xs font-bold text-[#FF2E63]"
+                  >
+                    {retryStatus}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 ml-auto">
+                <span className="text-xs font-semibold tabular-nums text-[#0F3D40]/60">
+                  {text.length.toLocaleString()} / 10,000
+                </span>
+                <button
+                  type="submit"
+                  disabled={!text.trim() || saving}
+                  className={`inline-flex h-10 items-center gap-2 rounded-xl px-5 text-sm font-bold transition ${
+                    !text.trim() || saving
+                      ? 'bg-[#A6E3E9]/70 text-[#0F3D40]/45 cursor-not-allowed'
+                      : 'bg-[#FF2E63] text-white shadow-[0_6px_18px_-4px_rgba(255,46,99,0.55)] hover:bg-[#e02454]'
+                  }`}
+                >
+                  <Send className="h-4 w-4" />
+                  <span>{saving ? 'Saving...' : 'Save memory'}</span>
+                </button>
+              </div>
             </div>
-          )}
+          </form>
+        </section>
 
-          <div className="mt-4 flex justify-end">
-            <button
-              type="submit"
-              disabled={!text.trim() || saving}
-              className="inline-flex items-center gap-2 rounded-2xl bg-[#FF2E63] px-6 py-2.5 text-sm font-bold text-white shadow-[0_6px_18px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-45 disabled:shadow-none"
-            >
-              <Send className="h-4 w-4" />
-              <span>{saving ? 'Saving...' : 'Save memory'}</span>
-            </button>
-          </div>
-        </form>
-
+        {/* Side-by-side Live RAG Pipeline */}
         {pipelineVisible && (
-          <div
+          <aside
             data-testid="rag-pipeline"
-            className="mt-5 rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD] p-5 space-y-3 shadow-xs"
             aria-live="polite"
+            className="surface-card lg:col-span-5 rounded-3xl border border-[#A6E3E9] p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] space-y-4"
           >
-            <div className="flex items-center justify-between text-xs font-bold">
-              <span className="inline-flex items-center gap-2">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#A6E3E9]/60">
+              <span className="inline-flex items-center gap-2 text-sm font-extrabold text-[#0F3D40]">
                 <Sparkles className={`h-4 w-4 text-[#FF2E63] ${processing ? 'animate-spin' : ''}`} />
                 {processing ? 'RAG pipeline running live...' : 'RAG pipeline complete'}
               </span>
-              <span className="rounded-full bg-[#CBF1F5] border border-[#A6E3E9] px-2.5 py-0.5">
+              <span
+                className={`rounded-full px-3 py-0.5 text-xs font-extrabold tabular-nums ${
+                  progressPct === 100
+                    ? 'bg-[#FF2E63] text-white shadow-xs'
+                    : 'bg-[#FF2E63]/12 text-[#FF2E63] border border-[#FF2E63]/35'
+                }`}
+              >
                 {progressPct}%
               </span>
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#CBF1F5]">
+
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#CBF1F5]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#71C9CE] to-[#FF2E63] transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-[#71C9CE] via-[#d94d78] to-[#FF2E63] transition-all duration-150"
                 style={{ width: `${Math.max(12, progressPct)}%` }}
               />
             </div>
 
-            <ol className="space-y-2 pt-1">
+            <ol className="space-y-2">
               {STAGES.map((stage) => {
                 const info = stageStates[stage] || { status: 'waiting', detail: '' };
                 const isRunning = info.status === 'in_progress';
@@ -751,27 +929,29 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
                 return (
                   <li
                     key={stage}
-                    className={`flex items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs transition ${
+                    className={`flex items-start justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-xs transition ${
                       isRunning
-                        ? 'border-[#FF2E63]/50 bg-[#CBF1F5] shadow-xs'
+                        ? 'border-[#FF2E63]/60 bg-[#FF2E63]/5 shadow-2xs'
                         : isDone
-                          ? 'border-[#A6E3E9] bg-[#CBF1F5]/65'
-                          : 'border-[#A6E3E9]/60 bg-[#E3FDFD]'
+                          ? 'border-[#A6E3E9] bg-[#E3FDFD]/75'
+                          : 'border-[#A6E3E9]/50 bg-white/70 opacity-75'
                     }`}
                   >
-                    <div className="space-y-0.5">
+                    <div className="min-w-0 space-y-0.5">
                       <div className="font-bold text-[#0F3D40]">{stage}</div>
-                      <div className="text-[#0F3D40]/80">{info.detail}</div>
+                      <div className="text-[11px] leading-snug text-[#0F3D40]/75 break-words">
+                        {info.detail}
+                      </div>
                     </div>
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 font-bold ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                         isDone
-                          ? 'bg-[#71C9CE] text-[#0F3D40]'
+                          ? 'bg-[#FF2E63] text-white shadow-2xs'
                           : isRunning
-                            ? 'bg-[#FF2E63] text-white'
+                            ? 'border border-[#FF2E63]/50 bg-white text-[#FF2E63]'
                             : isPending
-                              ? 'bg-[#FF2E63]/15 text-[#0F3D40] border border-[#FF2E63]/30'
-                              : 'bg-[#CBF1F5] text-[#0F3D40]/70'
+                              ? 'border border-[#FF2E63]/35 bg-[#FF2E63]/10 text-[#FF2E63]'
+                              : 'bg-[#CBF1F5]/80 text-[#0F3D40]/65'
                       }`}
                     >
                       {isDone ? (
@@ -784,7 +964,7 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
                         </>
                       ) : isPending ? (
                         <>
-                          <Clock className="h-3 w-3 text-[#FF2E63]" /> Pending
+                          <Clock className="h-3 w-3" /> Pending
                         </>
                       ) : (
                         'Waiting'
@@ -794,35 +974,45 @@ export function CapturePage({ user, onNoteSaved }: CapturePageProps) {
                 );
               })}
             </ol>
-          </div>
+          </aside>
         )}
-      </section>
+      </div>
 
+      {/* Session captures list */}
       {sessionNotes.length > 0 && (
         <section className="space-y-4">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0F3D40]/75">
-              Captured in this session ({sessionNotes.length})
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#A6E3E9]/70 pb-3">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-[#FF2E63]" />
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0F3D40]/80">
+                Captured in this session ({sessionNotes.length})
+              </h2>
+            </div>
             <button
               type="button"
               onClick={clearSessionDisplay}
-              className="inline-flex items-center gap-1 rounded-xl border border-[#A6E3E9] bg-[#CBF1F5] px-3 py-1 text-xs font-semibold hover:border-[#FF2E63]/40 transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-3 py-1.5 text-xs font-bold text-[#0F3D40] hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
               title="Hides cards from Capture view only; all notes remain safely saved in Notes."
             >
-              <X className="h-3 w-3" />
+              <X className="h-3.5 w-3.5" />
               Clear session view
             </button>
           </div>
 
-          {sessionNotes.map((note) => (
-            <MemoryCard
-              key={note.id}
-              note={note}
-              onEdit={(n) => setEditingNoteId(n.id)}
-              onRetryEnrichment={(n) => void handleRetryEnrichment(n)}
-            />
-          ))}
+          <div
+            className={`grid grid-cols-1 gap-5 ${
+              sessionNotes.length >= 2 ? 'lg:grid-cols-2 items-stretch' : ''
+            }`}
+          >
+            {sessionNotes.map((note) => (
+              <MemoryCard
+                key={note.id}
+                note={note}
+                onEdit={(n) => setEditingNoteId(n.id)}
+                onRetryEnrichment={(n) => void handleRetryEnrichment(n)}
+              />
+            ))}
+          </div>
         </section>
       )}
 

@@ -151,8 +151,29 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page.get_by_role("button", name="Save").click()
             page.get_by_text("Profile saved.").wait_for(state="visible", timeout=5000)
 
-            # 6. Draft protection under transient save failure + automatic retry
+            # Verify desktop navbar aligns on a single horizontal row with zero wrapping
+            nav_tops = page.evaluate(
+                "() => Array.from(document.querySelectorAll('header nav[aria-label=\"Primary navigation\"] a')).map(el => Math.round(el.getBoundingClientRect().top))"
+            )
+            assert len(nav_tops) == 5 and len(set(nav_tops)) == 1, f"Navbar wrapped across rows: {nav_tops}"
+
+            # 5b. First-person ("I" / "i" / "my") auto-tags author as profile name + pink Done pill
             page.get_by_role("link", name="Capture").click()
+            box = page.get_by_label("Write a thought, quote, or note")
+            box.fill("i think daily walks boost my focus and creativity.")
+            page.get_by_text("Auto-author", exact=False)
+            page.locator("text=auto-tagging author as").wait_for(state="visible", timeout=5000)
+            page.get_by_role("button", name="Save memory").click()
+            page.get_by_text("100%").wait_for(state="visible", timeout=10000)
+            first_person_card = page.locator("article[data-testid='memory-card']", has_text="i think daily walks boost my focus")
+            first_person_card.wait_for(state="visible", timeout=10000)
+            assert "E2E Owner" in first_person_card.inner_text()
+            done_bg = page.evaluate(
+                "() => { const badge = Array.from(document.querySelectorAll('[data-testid=\"rag-pipeline\"] span')).find(el => el.textContent && el.textContent.trim() === 'Done'); return badge ? getComputedStyle(badge).backgroundColor : ''; }"
+            )
+            assert done_bg == "rgb(255, 46, 99)", f"Expected pink Done badge rgb(255, 46, 99), got {done_bg}"
+
+            # 6. Draft protection under transient save failure + automatic retry
             fail_once = {"failed": False}
 
             def intercept_notes(route):
@@ -163,7 +184,6 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
                 route.continue_()
 
             page.route("**/api/notes", intercept_notes)
-            box = page.get_by_label("Write a thought, quote, or note")
             box.fill("Draft resilience note under temporary server failure.")
             page.get_by_role("button", name="Save memory").click()
             page.get_by_text("Not saved yet - retrying").wait_for(state="visible", timeout=5000)

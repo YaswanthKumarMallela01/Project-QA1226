@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Sparkles } from 'lucide-react';
 import { ApiError, api } from '../api';
 import type { UserInfo } from '../types';
 
@@ -175,304 +176,306 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center px-4 py-10 text-[#0F3D40]">
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5]/95 shadow-[0_18px_42px_-16px_rgba(15,61,64,0.28)]">
+      <div className="surface-card w-full max-w-md overflow-hidden rounded-3xl border border-[#A6E3E9] shadow-[0_20px_48px_-16px_rgba(15,61,64,0.22)]">
         <div className="h-1.5 w-full bg-gradient-to-r from-[#71C9CE] via-[#FF2E63] to-[#71C9CE]" />
         <div className="p-8">
-        <div className="text-center mb-6">
-          <div className="mx-auto mb-3 inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-[#FF2E63] text-white font-black shadow-sm">
-            ✦
+          <div className="text-center mb-6">
+            <div className="mx-auto mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF2E63] to-[#ff5480] text-white shadow-sm shadow-[#FF2E63]/30">
+              <Sparkles className="h-5 w-5" />
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#0F3D40]">Project -QA1226</h1>
+            <p className="mt-1 text-sm text-[#0F3D40]/75">
+              A calm, local-first personal memory space.
+            </p>
           </div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-[#0F3D40]">Project -QA1226</h1>
-          <p className="mt-1.5 text-sm text-[#0F3D40]/80">
-            A calm, local-first personal memory space.
-          </p>
+
+          <div className="mb-6 flex rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/75 p-1 text-sm font-bold">
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className={`flex-1 rounded-xl py-2 transition ${
+                mode === 'login'
+                  ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/35'
+                  : 'text-[#0F3D40]/70 hover:text-[#0F3D40]'
+              }`}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('signup')}
+              className={`flex-1 rounded-xl py-2 transition ${
+                mode === 'signup' || mode === 'verify-otp'
+                  ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/35'
+                  : 'text-[#0F3D40]/70 hover:text-[#0F3D40]'
+              }`}
+            >
+              Create account
+            </button>
+          </div>
+
+          {info && (
+            <div className="mb-4 rounded-xl border border-[#71C9CE] bg-[#E3FDFD] px-4 py-3 text-sm font-medium text-[#0F3D40]">
+              {info}
+            </div>
+          )}
+          {error && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-[#FF2E63]/40 bg-white px-4 py-3 text-sm font-medium text-[#0F3D40]"
+            >
+              <p>{error}</p>
+              {canResendFromLogin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('verify-otp');
+                    void handleResend();
+                  }}
+                  className="mt-2 inline-block rounded-lg bg-[#FF2E63] px-3 py-1 text-xs font-bold text-white"
+                >
+                  Verify email & resend code
+                </button>
+              )}
+            </div>
+          )}
+
+          {mode === 'login' && (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="login-email">
+                  Email
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  placeholder="you@example.com"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="login-password">
+                  Password
+                </label>
+                <input
+                  id="login-password"
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="h-10 w-full rounded-xl bg-[#FF2E63] font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-60"
+              >
+                {submitting ? 'Signing in...' : 'Sign in'}
+              </button>
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => switchMode('forgot')}
+                  className="text-xs font-semibold underline decoration-[#FF2E63]/60 text-[#0F3D40]/80 hover:text-[#FF2E63]"
+                >
+                  Forgot password?
+                </button>
+              </div>
+            </form>
+          )}
+
+          {mode === 'signup' && (
+            <form onSubmit={handleSignup} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="signup-email">
+                  Email
+                </label>
+                <input
+                  id="signup-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="signup-password">
+                  Password (min 8 characters)
+                </label>
+                <input
+                  id="signup-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="signup-confirm">
+                  Confirm password
+                </label>
+                <input
+                  id="signup-confirm"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                />
+              </div>
+              <p className="text-xs text-[#0F3D40]/75">
+                Timezone detected for daily morning digests: <span className="font-bold">{detectedTz}</span>
+              </p>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="h-10 w-full rounded-xl bg-[#FF2E63] font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-60"
+              >
+                {submitting ? 'Creating account...' : 'Create account'}
+              </button>
+            </form>
+          )}
+
+          {mode === 'verify-otp' && (
+            <form onSubmit={handleVerifyOtp} className="space-y-4">
+              <p className="text-sm text-[#0F3D40]/85">
+                Enter the 6-digit verification code sent to <span className="font-bold">{email}</span>. Expires in 10 minutes (check spam if missing).
+              </p>
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="otp-code">
+                  6-digit code
+                </label>
+                <input
+                  id="otp-code"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value)}
+                  className="h-11 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-center text-xl font-bold tracking-widest text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  placeholder="000000"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="h-10 w-full rounded-xl bg-[#FF2E63] font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-60"
+              >
+                {submitting ? 'Verifying...' : 'Verify & continue'}
+              </button>
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={handleResend}
+                  disabled={cooldownSec > 0}
+                  className="font-semibold underline decoration-[#FF2E63]/60 disabled:opacity-50"
+                >
+                  {cooldownSec > 0 ? `Resend code in ${cooldownSec}s` : 'Resend code'}
+                </button>
+                <button type="button" onClick={() => switchMode('login')} className="font-semibold">
+                  Back to sign in
+                </button>
+              </div>
+            </form>
+          )}
+
+          {mode === 'forgot' && (
+            <form onSubmit={handleForgot} className="space-y-4">
+              <p className="text-sm text-[#0F3D40]/85">
+                Enter your email to receive a 6-digit password reset code.
+              </p>
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="forgot-email">
+                  Email
+                </label>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="h-10 w-full rounded-xl bg-[#FF2E63] font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-60"
+              >
+                {submitting ? 'Sending...' : 'Send reset code'}
+              </button>
+              <div className="text-center">
+                <button type="button" onClick={() => switchMode('login')} className="text-xs font-semibold">
+                  Back to sign in
+                </button>
+              </div>
+            </form>
+          )}
+
+          {mode === 'reset' && (
+            <form onSubmit={handleReset} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="reset-otp">
+                  6-digit reset code
+                </label>
+                <input
+                  id="reset-otp"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  required
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-center text-lg font-bold tracking-widest text-[#0F3D40]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="reset-password">
+                  New password (min 8 characters)
+                </label>
+                <input
+                  id="reset-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1" htmlFor="reset-confirm">
+                  Confirm new password
+                </label>
+                <input
+                  id="reset-confirm"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="h-10 w-full rounded-xl bg-[#FF2E63] font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition"
+              >
+                {submitting ? 'Updating...' : 'Reset password'}
+              </button>
+            </form>
+          )}
         </div>
-
-        <div className="mb-6 flex rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] p-1 text-sm font-semibold">
-          <button
-            type="button"
-            onClick={() => switchMode('login')}
-            className={`flex-1 rounded-lg py-2 transition ${
-              mode === 'login' ? 'bg-[#71C9CE] text-[#0F3D40]' : 'text-[#0F3D40]/75 hover:bg-[#A6E3E9]/40'
-            }`}
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode('signup')}
-            className={`flex-1 rounded-lg py-2 transition ${
-              mode === 'signup' || mode === 'verify-otp'
-                ? 'bg-[#71C9CE] text-[#0F3D40]'
-                : 'text-[#0F3D40]/75 hover:bg-[#A6E3E9]/40'
-            }`}
-          >
-            Create account
-          </button>
-        </div>
-
-        {info && (
-          <div className="mb-4 rounded-xl border border-[#71C9CE] bg-[#E3FDFD] px-4 py-3 text-sm text-[#0F3D40]">
-            {info}
-          </div>
-        )}
-        {error && (
-          <div
-            role="alert"
-            className="mb-4 rounded-xl border border-[#0F3D40]/30 bg-[#E3FDFD] px-4 py-3 text-sm font-medium text-[#0F3D40]"
-          >
-            <p>{error}</p>
-            {canResendFromLogin && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('verify-otp');
-                  void handleResend();
-                }}
-                className="mt-2 inline-block rounded-lg bg-[#71C9CE] px-3 py-1 text-xs font-bold text-[#0F3D40]"
-              >
-                Verify email & resend code
-              </button>
-            )}
-          </div>
-        )}
-
-        {mode === 'login' && (
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="login-email">
-                Email
-              </label>
-              <input
-                id="login-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40] focus:border-[#71C9CE] focus:outline-none"
-                placeholder="you@example.com"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="login-password">
-                Password
-              </label>
-              <input
-                id="login-password"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40] focus:border-[#71C9CE] focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#FF2E63] py-2.5 font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.45)] hover:bg-[#e02454] transition disabled:opacity-60"
-            >
-              {submitting ? 'Signing in...' : 'Sign in'}
-            </button>
-            <div className="text-center">
-              <button
-                type="button"
-                onClick={() => switchMode('forgot')}
-                className="text-xs font-semibold underline decoration-[#71C9CE] text-[#0F3D40]/85 hover:text-[#0F3D40]"
-              >
-                Forgot password?
-              </button>
-            </div>
-          </form>
-        )}
-
-        {mode === 'signup' && (
-          <form onSubmit={handleSignup} className="space-y-4">
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="signup-email">
-                Email
-              </label>
-              <input
-                id="signup-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40] focus:border-[#71C9CE] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="signup-password">
-                Password (min 8 characters)
-              </label>
-              <input
-                id="signup-password"
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40] focus:border-[#71C9CE] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="signup-confirm">
-                Confirm password
-              </label>
-              <input
-                id="signup-confirm"
-                type="password"
-                required
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40] focus:border-[#71C9CE] focus:outline-none"
-              />
-            </div>
-            <p className="text-xs text-[#0F3D40]/75">
-              Timezone detected for daily morning digests: <span className="font-semibold">{detectedTz}</span>
-            </p>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#FF2E63] py-2.5 font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.45)] hover:bg-[#e02454] transition disabled:opacity-60"
-            >
-              {submitting ? 'Creating account...' : 'Create account'}
-            </button>
-          </form>
-        )}
-
-        {mode === 'verify-otp' && (
-          <form onSubmit={handleVerifyOtp} className="space-y-4">
-            <p className="text-sm text-[#0F3D40]/85">
-              Enter the 6-digit verification code sent to <span className="font-semibold">{email}</span>. Expires in 10 minutes (check spam if missing).
-            </p>
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="otp-code">
-                6-digit code
-              </label>
-              <input
-                id="otp-code"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                required
-                value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-center text-xl font-bold tracking-widest text-[#0F3D40] focus:border-[#71C9CE] focus:outline-none"
-                placeholder="000000"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#71C9CE] py-2.5 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition disabled:opacity-60"
-            >
-              {submitting ? 'Verifying...' : 'Verify & continue'}
-            </button>
-            <div className="flex items-center justify-between text-xs">
-              <button
-                type="button"
-                onClick={handleResend}
-                disabled={cooldownSec > 0}
-                className="font-semibold underline decoration-[#71C9CE] disabled:opacity-50"
-              >
-                {cooldownSec > 0 ? `Resend code in ${cooldownSec}s` : 'Resend code'}
-              </button>
-              <button type="button" onClick={() => switchMode('login')} className="font-semibold">
-                Back to sign in
-              </button>
-            </div>
-          </form>
-        )}
-
-        {mode === 'forgot' && (
-          <form onSubmit={handleForgot} className="space-y-4">
-            <p className="text-sm text-[#0F3D40]/85">
-              Enter your email to receive a 6-digit password reset code.
-            </p>
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="forgot-email">
-                Email
-              </label>
-              <input
-                id="forgot-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40] focus:border-[#71C9CE] focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#71C9CE] py-2.5 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition disabled:opacity-60"
-            >
-              {submitting ? 'Sending...' : 'Send reset code'}
-            </button>
-            <div className="text-center">
-              <button type="button" onClick={() => switchMode('login')} className="text-xs font-semibold">
-                Back to sign in
-              </button>
-            </div>
-          </form>
-        )}
-
-        {mode === 'reset' && (
-          <form onSubmit={handleReset} className="space-y-4">
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="reset-otp">
-                6-digit reset code
-              </label>
-              <input
-                id="reset-otp"
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                required
-                value={otp}
-                onChange={(e) => setOtp(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-center text-lg font-bold tracking-widest text-[#0F3D40]"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="reset-password">
-                New password (min 8 characters)
-              </label>
-              <input
-                id="reset-password"
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40]"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-semibold mb-1" htmlFor="reset-confirm">
-                Confirm new password
-              </label>
-              <input
-                id="reset-confirm"
-                type="password"
-                required
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-[#0F3D40]"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-xl bg-[#71C9CE] py-2.5 font-bold text-[#0F3D40] hover:bg-[#A6E3E9] transition"
-            >
-              {submitting ? 'Updating...' : 'Reset password'}
-            </button>
-          </form>
-        )}
-      </div>
       </div>
 
       <p className="mt-6 max-w-md text-center text-xs text-[#0F3D40]/75">

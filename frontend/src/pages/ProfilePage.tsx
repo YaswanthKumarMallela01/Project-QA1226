@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CheckCircle2, Plus, Trash2, User as UserIcon } from 'lucide-react';
 import { ApiError, api } from '../api';
 import type { SocialLink } from '../types';
 
@@ -64,59 +65,79 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
     }
   };
 
+  const initials = (name || email || '?')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+
   if (loading) {
-    return <p className="py-10 text-center text-sm">Loading profile...</p>;
+    return <p className="py-10 text-center text-sm font-medium">Loading profile...</p>;
   }
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div className="mx-auto max-w-3xl">
       <form
         onSubmit={handleSave}
-        className="rounded-3xl border border-[#A6E3E9] bg-[#CBF1F5] p-6 sm:p-8 shadow-sm space-y-5"
+        className="surface-card rounded-3xl border border-[#A6E3E9] p-6 sm:p-8 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] space-y-5"
       >
-        <h1 className="text-xl font-bold">Profile</h1>
+        <div className="flex items-center gap-4 pb-4 border-b border-[#A6E3E9]/60">
+          <div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF2E63] to-[#ff5480] text-white font-extrabold text-base shadow-sm shadow-[#FF2E63]/30">
+            {initials || <UserIcon className="h-5 w-5" />}
+          </div>
+          <div>
+            <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40]">Profile</h1>
+            <p className="text-xs text-[#0F3D40]/75">
+              Your display name is also used automatically whenever you write first-person notes (&ldquo;I / my&rdquo;).
+            </p>
+          </div>
+        </div>
 
         {message && (
-          <div className="rounded-xl border border-[#71C9CE] bg-[#E3FDFD] px-4 py-2.5 text-sm font-medium">
-            {message}
+          <div className="flex items-center gap-2 rounded-xl border border-[#FF2E63]/35 bg-[#FF2E63]/5 px-4 py-2.5 text-sm font-bold text-[#0F3D40]">
+            <CheckCircle2 className="h-4 w-4 text-[#FF2E63]" />
+            <span>{message}</span>
           </div>
         )}
         {error && (
-          <div role="alert" className="rounded-xl border border-[#0F3D40]/30 bg-[#E3FDFD] px-4 py-2.5 text-sm font-semibold">
+          <div role="alert" className="rounded-xl border border-[#FF2E63]/40 bg-white px-4 py-2.5 text-sm font-semibold text-[#FF2E63]">
             {error}
           </div>
         )}
 
-        <div>
-          <label className="block text-sm font-semibold mb-1" htmlFor="profile-email">
-            Email (read-only)
-          </label>
-          <input
-            id="profile-email"
-            type="email"
-            readOnly
-            value={email}
-            className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD]/60 px-4 py-2.5 text-sm text-[#0F3D40]/75 cursor-not-allowed"
-          />
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-bold mb-1" htmlFor="profile-name">
+              Name
+            </label>
+            <input
+              id="profile-name"
+              type="text"
+              maxLength={120}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Your name"
+              className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-3.5 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold mb-1" htmlFor="profile-email">
+              Email (read-only)
+            </label>
+            <input
+              id="profile-email"
+              type="email"
+              readOnly
+              value={email}
+              className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-[#CBF1F5]/50 px-3.5 text-sm text-[#0F3D40]/70 cursor-not-allowed"
+            />
+          </div>
         </div>
 
         <div>
-          <label className="block text-sm font-semibold mb-1" htmlFor="profile-name">
-            Name
-          </label>
-          <input
-            id="profile-name"
-            type="text"
-            maxLength={120}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Your name"
-            className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-sm text-[#0F3D40]"
-          />
-        </div>
-
-        <div>
-          <label className="block text-sm font-semibold mb-1" htmlFor="profile-about">
+          <label className="block text-xs font-bold mb-1" htmlFor="profile-about">
             About me
           </label>
           <textarea
@@ -126,53 +147,55 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
             value={aboutMe}
             onChange={(e) => setAboutMe(e.target.value)}
             placeholder="A short note about what you're reading, learning, or thinking about..."
-            className="w-full rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-4 py-2.5 text-sm text-[#0F3D40]"
+            className="w-full rounded-2xl border border-[#A6E3E9] bg-white p-3.5 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
           />
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold">Social links</span>
+            <span className="text-xs font-bold">Social links</span>
             <button
               type="button"
               onClick={addLink}
-              className="rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-1 text-xs font-bold hover:bg-[#A6E3E9]"
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#A6E3E9] bg-white px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
             >
+              <Plus className="h-3.5 w-3.5" />
               Add link
             </button>
           </div>
           {socialLinks.map((link, idx) => (
-            <div key={idx} className="flex flex-col gap-2 sm:flex-row">
+            <div key={idx} className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <input
                 type="text"
                 placeholder="Label (e.g. Website)"
                 value={link.label}
                 onChange={(e) => updateLink(idx, 'label', e.target.value)}
-                className="sm:w-1/3 rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
+                className="h-9 sm:w-1/3 rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
               />
               <input
                 type="url"
                 placeholder="https://..."
                 value={link.url}
                 onChange={(e) => updateLink(idx, 'url', e.target.value)}
-                className="flex-1 rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-sm"
+                className="h-9 flex-1 rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => removeLink(idx)}
-                className="rounded-xl border border-[#A6E3E9] bg-[#E3FDFD] px-3 py-2 text-xs font-semibold hover:bg-[#A6E3E9]"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-[#A6E3E9] bg-white px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
               >
+                <Trash2 className="h-3.5 w-3.5" />
                 Remove
               </button>
             </div>
           ))}
         </div>
 
-        <div className="pt-2">
+        <div className="flex justify-end pt-2 border-t border-[#A6E3E9]/60">
           <button
             type="submit"
             disabled={saving}
-            className="rounded-xl bg-[#FF2E63] px-6 py-2.5 font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.45)] hover:bg-[#e02454] transition disabled:opacity-60"
+            className="h-10 rounded-xl bg-[#FF2E63] px-7 text-sm font-bold text-white shadow-[0_6px_16px_-4px_rgba(255,46,99,0.5)] hover:bg-[#e02454] transition disabled:opacity-60"
           >
             {saving ? 'Saving...' : 'Save'}
           </button>

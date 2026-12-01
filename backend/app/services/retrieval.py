@@ -1,0 +1,563 @@
+from __future__ import annotations
+
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.models import Note, NoteChunk, NoteEntity, Entity, User
+from app.services.enrichment import check_and_consume_ai_call
+from app.services.gemini_client import (
+    GeminiProvider,
+    GeminiUnavailableError,
+    RecallAnswerSchema,
+    get_gemini_provider,
+)
+
+logger = logging.getLogger("qa1226.retrieval")
+
+MONTHS = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+
+WEEKDAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+}
+
+
+@dataclass
+class TimeWindow:
+    start_utc: datetime
+    end_utc: datetime
+    description: str
+
+
+def _local_day_bounds(local_date, tz: ZoneInfo) -> tuple[datetime, datetime]:
+    start_local = datetime.combine(local_date, time.min, tzinfo=tz)
+    end_local = datetime.combine(local_date + timedelta(days=1), time.min, tzinfo=tz) - timedelta(microseconds=1)
+    return start_local.astimezone(timezone.utc), end_local.astimezone(timezone.utc)
+
+
+def parse_time_filter(
+    query: str,
+    tz_name: str = "UTC",
+    *,
+    now_utc: datetime | None = None,
+) -> TimeWindow | None:
+    """Parse natural-language time references in the user's local timezone and convert to UTC bounds."""
+    q = query.lower()
+    try:
+        tz = ZoneInfo(tz_name or "UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+
+    now_local = (now_utc or datetime.now(timezone.utc)).astimezone(tz)
+    today = now_local.date()
+
+    if re.search(r"\btoday\b|\bthis morning\b|\btonight\b", q):
+        s, e = _local_day_bounds(today, tz)
+        return TimeWindow(s, e, "today")
+
+    if re.search(r"\byesterday\b", q):
+        s, e = _local_day_bounds(today - timedelta(days=1), tz)
+        return TimeWindow(s, e, "yesterday")
+
+    m_days = re.search(r"\b(\d+)\s+days?\s+ago\b", q)
+    if m_days:
+        days = int(m_days.group(1))
+        s, e = _local_day_bounds(today - timedelta(days=days), tz)
+        return TimeWindow(s, e, f"{days} days ago")
+
+    m_weeks = re.search(r"\b(\d+)\s+weeks?\s+ago\b", q)
+    if m_weeks:
+        weeks = int(m_weeks.group(1))
+        target = today - timedelta(days=7 * weeks)
+        start_d = target - timedelta(days=3)
+        end_d = target + timedelta(days=3)
+        s, _ = _local_day_bounds(start_d, tz)
+        _, e = _local_day_bounds(end_d, tz)
+        return TimeWindow(s, e, f"around {weeks} week(s) ago")
+
+    if re.search(r"\bthis week\b", q):
+        monday = today - timedelta(days=today.weekday())
+        s, _ = _local_day_bounds(monday, tz)
+        return TimeWindow(s, now_local.astimezone(timezone.utc), "this week")
+
+    if re.search(r"\blast week\b", q):
+        this_monday = today - timedelta(days=today.weekday())
+        last_monday = this_monday - timedelta(days=7)
+        last_sunday = this_monday - timedelta(days=1)
+        s, _ = _local_day_bounds(last_monday, tz)
+        _, e = _local_day_bounds(last_sunday, tz)
+        return TimeWindow(s, e, "last week")
+
+    if re.search(r"\bthis month\b", q):
+        first_day = today.replace(day=1)
+        s, _ = _local_day_bounds(first_day, tz)
+        return TimeWindow(s, now_local.astimezone(timezone.utc), "this month")
+
+    if re.search(r"\blast month\b", q):
+        first_this = today.replace(day=1)
+        last_prev = first_this - timedelta(days=1)
+        first_prev = last_prev.replace(day=1)
+        s, _ = _local_day_bounds(first_prev, tz)
+        _, e = _local_day_bounds(last_prev, tz)
+        return TimeWindow(s, e, "last month")
+
+    # Weekday expressions: "last Tuesday", "on Tuesday"
+    m_wd = re.search(r"\b(?:last|past|on)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", q)
+    if m_wd:
+        wd_idx = WEEKDAYS[m_wd.group(1)]
+        delta = (today.weekday() - wd_idx) % 7
+        if delta == 0:
+            delta = 7
+        target_day = today - timedelta(days=delta)
+        s, e = _local_day_bounds(target_day, tz)
+        return TimeWindow(s, e, f"last {m_wd.group(1).title()}")
+
+    # Month expressions: "in October", "in October 2026"
+    month_pattern = "|".join(MONTHS.keys())
+    m_mo = re.search(rf"\b(?:in|from|during)\s+({month_pattern})(?:\s+(\d{{4}}))?\b", q)
+    if m_mo:
+        month_num = MONTHS[m_mo.group(1)]
+        if m_mo.group(2):
+            year = int(m_mo.group(2))
+        else:
+            year = today.year if month_num <= today.month else today.year - 1
+        first_day = today.replace(year=year, month=month_num, day=1)
+        if month_num == 12:
+            next_first = first_day.replace(year=year + 1, month=1, day=1)
+        else:
+            next_first = first_day.replace(month=month_num + 1, day=1)
+        last_day = next_first - timedelta(days=1)
+        s, _ = _local_day_bounds(first_day, tz)
+        _, e = _local_day_bounds(last_day, tz)
+        return TimeWindow(s, e, f"{m_mo.group(1).title()} {year}")
+
+    # Explicit ISO date: YYYY-MM-DD
+    m_iso = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", q)
+    if m_iso:
+        try:
+            d = datetime.strptime(m_iso.group(1), "%Y-%m-%d").date()
+            s, e = _local_day_bounds(d, tz)
+            return TimeWindow(s, e, m_iso.group(1))
+        except ValueError:
+            pass
+
+    return None
+
+
+def _base_note_filters(
+    user_id: uuid.UUID,
+    time_window: TimeWindow | None = None,
+    scope_type: str | None = None,
+    scope_value: str | None = None,
+    scope_note_id: uuid.UUID | None = None,
+) -> list[Any]:
+    filters: list[Any] = [Note.user_id == user_id, Note.deleted_at.is_(None)]
+    if time_window is not None:
+        filters.append(Note.created_at >= time_window.start_utc)
+        filters.append(Note.created_at <= time_window.end_utc)
+    if scope_note_id is not None:
+        filters.append(Note.id == scope_note_id)
+    if scope_type and scope_value:
+        val_norm = " ".join(scope_value.strip().lower().split())
+        if scope_type == "note":
+            try:
+                filters.append(Note.id == uuid.UUID(scope_value))
+            except ValueError:
+                pass
+        elif scope_type == "author":
+            filters.append(func.lower(func.coalesce(Note.author_or_speaker, "")) == val_norm)
+        elif scope_type == "source":
+            filters.append(func.lower(func.coalesce(Note.source_title, "")) == val_norm)
+        elif scope_type == "topic":
+            subq = (
+                select(NoteEntity.note_id)
+                .join(Entity, Entity.id == NoteEntity.entity_id)
+                .where(
+                    NoteEntity.user_id == user_id,
+                    Entity.entity_type == "topic",
+                    Entity.normalized_name == val_norm,
+                )
+            )
+            filters.append(Note.id.in_(subq))
+    return filters
+
+
+def hybrid_retrieve_notes(
+    db: Session,
+    user: User,
+    query: str,
+    *,
+    limit: int = 8,
+    scope_type: str | None = None,
+    scope_value: str | None = None,
+    scope_note_id: uuid.UUID | None = None,
+    provider: GeminiProvider | None = None,
+    settings: Settings | None = None,
+    now_utc: datetime | None = None,
+) -> tuple[list[tuple[Note, float, dict[str, Any]]], TimeWindow | None]:
+    """
+    Hybrid user-scoped retrieval:
+      1. pgvector cosine similarity across note_chunks
+      2. Postgres full-text search (tsvector 'simple')
+      3. pg_trgm fuzzy word_similarity + similarity
+    Merged via Reciprocal Rank Fusion (RRF, k=60).
+    """
+    cfg = settings or get_settings()
+    gem = provider or get_gemini_provider(cfg)
+    time_win = parse_time_filter(query, user.timezone, now_utc=now_utc)
+    base_filters = _base_note_filters(
+        user.id,
+        time_window=time_win,
+        scope_type=scope_type,
+        scope_value=scope_value,
+        scope_note_id=scope_note_id,
+    )
+
+    # 1. Vector signal
+    vector_ranked: list[tuple[uuid.UUID, float]] = []
+    try:
+        check_and_consume_ai_call(db, user, calls=1, settings=cfg)
+        q_vec, _model, q_dim = gem.embed_text(query, task_type="RETRIEVAL_QUERY")
+        dist_expr = NoteChunk.embedding.cosine_distance(q_vec)
+        vec_rows = db.execute(
+            select(NoteChunk.note_id, func.min(dist_expr).label("min_dist"))
+            .join(Note, Note.id == NoteChunk.note_id)
+            .where(
+                *base_filters,
+                NoteChunk.user_id == user.id,
+                NoteChunk.embedding.is_not(None),
+                NoteChunk.embedding_dim == q_dim,
+            )
+            .group_by(NoteChunk.note_id)
+            .order_by(text("min_dist ASC"))
+            .limit(25)
+        ).fetchall()
+        for nid, min_dist in vec_rows:
+            sim = max(0.0, 1.0 - float(min_dist or 1.0))
+            vector_ranked.append((nid, sim))
+    except GeminiUnavailableError as exc:
+        logger.warning("Vector search skipped due to Gemini unavailability: %s", exc)
+        db.rollback()
+
+    # 2. Full-text search ('simple' config for multilingual text)
+    fts_ranked: list[tuple[uuid.UUID, float]] = []
+    cleaned_q = re.sub(r"[^\w\s'-]", " ", query).strip()
+    if cleaned_q:
+        ts_query = func.websearch_to_tsquery("simple", cleaned_q)
+        rank_expr = func.ts_rank_cd(Note.search_tsv, ts_query)
+        fts_rows = db.execute(
+            select(Note.id, rank_expr.label("fts_rank"))
+            .where(*base_filters, Note.search_tsv.op("@@")(ts_query))
+            .order_by(text("fts_rank DESC"))
+            .limit(25)
+        ).fetchall()
+        for nid, rk in fts_rows:
+            fts_ranked.append((nid, float(rk or 0.0)))
+
+        # Also run OR-joined token tsquery if strict AND returned very few results
+        if len(fts_ranked) < 5:
+            tokens = [t for t in cleaned_q.split() if len(t) >= 3][:8]
+            if tokens:
+                or_expr = " | ".join(tokens)
+                or_tsq = func.to_tsquery("simple", or_expr)
+                or_rank = func.ts_rank_cd(Note.search_tsv, or_tsq)
+                existing_ids = {r[0] for r in fts_ranked}
+                or_rows = db.execute(
+                    select(Note.id, or_rank.label("fts_rank"))
+                    .where(*base_filters, Note.search_tsv.op("@@")(or_tsq))
+                    .order_by(text("fts_rank DESC"))
+                    .limit(25)
+                ).fetchall()
+                for nid, rk in or_rows:
+                    if nid not in existing_ids:
+                        fts_ranked.append((nid, float(rk or 0.0) * 0.7))
+
+    # 3. pg_trgm fuzzy similarity (full query + keyword word_similarity for misspelled/half-remembered quotes)
+    trgm_ranked: list[tuple[uuid.UUID, float]] = []
+    if cleaned_q:
+        tokens = [t for t in cleaned_q.split() if len(t) >= 4][:6]
+        sim_terms = [
+            func.word_similarity(cleaned_q, Note.raw_text),
+            func.word_similarity(cleaned_q, func.coalesce(Note.title, "")),
+            func.similarity(cleaned_q, func.coalesce(Note.title, "")),
+            func.word_similarity(cleaned_q, func.coalesce(Note.author_or_speaker, "")),
+            func.word_similarity(cleaned_q, func.coalesce(Note.source_title, "")),
+        ]
+        # Average word_similarity of long query tokens catches multi-word typos inside longer notes
+        if tokens:
+            token_sum = sum(func.word_similarity(tok, Note.raw_text) for tok in tokens) / float(len(tokens))
+            sim_terms.append(token_sum)
+
+        best_trgm = func.greatest(*sim_terms)
+        trgm_rows = db.execute(
+            select(Note.id, best_trgm.label("trgm_score"))
+            .where(*base_filters, best_trgm > 0.14)
+            .order_by(text("trgm_score DESC"))
+            .limit(25)
+        ).fetchall()
+        for nid, sc in trgm_rows:
+            trgm_ranked.append((nid, float(sc or 0.0)))
+
+    # Reciprocal Rank Fusion (k=60)
+    k = 60.0
+    rrf_scores: dict[uuid.UUID, float] = {}
+    signals: dict[uuid.UUID, dict[str, Any]] = {}
+
+    for signal_name, ranked_list in (("vector", vector_ranked), ("fts", fts_ranked), ("trigram", trgm_ranked)):
+        for idx, (nid, raw_score) in enumerate(ranked_list):
+            rrf_scores[nid] = rrf_scores.get(nid, 0.0) + 1.0 / (k + idx + 1)
+            signals.setdefault(nid, {})[signal_name] = round(raw_score, 4)
+
+    # If scoped query with time_window or explicit scope yielded 0 from lexical/vector, include top scoped notes directly
+    if not rrf_scores and (time_win is not None or scope_note_id is not None or scope_type is not None):
+        fallback_ids = db.execute(
+            select(Note.id)
+            .where(*base_filters)
+            .order_by(Note.created_at.desc())
+            .limit(limit)
+        ).scalars().all()
+        for idx, nid in enumerate(fallback_ids):
+            rrf_scores[nid] = 1.0 / (k + idx + 1)
+            signals[nid] = {"filter_match": 1.0}
+
+    if not rrf_scores:
+        return [], time_win
+
+    ordered_ids = sorted(rrf_scores.keys(), key=lambda nid: rrf_scores[nid], reverse=True)[:limit]
+    notes_by_id = {
+        n.id: n
+        for n in db.execute(
+            select(Note).where(Note.user_id == user.id, Note.deleted_at.is_(None), Note.id.in_(ordered_ids))
+        ).scalars().all()
+    }
+
+    results: list[tuple[Note, float, dict[str, Any]]] = []
+    for nid in ordered_ids:
+        if nid in notes_by_id:
+            results.append((notes_by_id[nid], rrf_scores[nid], signals.get(nid, {})))
+    return results, time_win
+
+
+def _format_local_dt(dt: datetime | None, tz_name: str) -> str | None:
+    if dt is None:
+        return None
+    try:
+        tz = ZoneInfo(tz_name or "UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+    return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _compute_heuristic_confidence(score: float, sig: dict[str, Any]) -> tuple[str, str]:
+    vec = sig.get("vector", 0.0)
+    trgm = sig.get("trigram", 0.0)
+    fts = sig.get("fts", 0.0)
+    hits = sum(1 for k in ("vector", "fts", "trigram") if sig.get(k, 0.0) > 0)
+    if hits >= 2 or vec >= 0.72 or trgm >= 0.52 or fts >= 0.15:
+        return "high", "Strong semantic and lexical alignment with your note."
+    if vec >= 0.45 or trgm >= 0.30 or hits >= 1:
+        return "medium", "Partial phrase or semantic overlap with your note."
+    return "low", "Weak overlap; shown as a possible lead."
+
+
+def answer_recall_query(
+    db: Session,
+    user: User,
+    query: str,
+    *,
+    allow_general_knowledge: bool = False,
+    scope_type: str | None = None,
+    scope_value: str | None = None,
+    scope_note_id: uuid.UUID | None = None,
+    provider: GeminiProvider | None = None,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    cfg = settings or get_settings()
+    gem = provider or get_gemini_provider(cfg)
+
+    retrieved, time_win = hybrid_retrieve_notes(
+        db,
+        user,
+        query,
+        limit=6,
+        scope_type=scope_type,
+        scope_value=scope_value,
+        scope_note_id=scope_note_id,
+        provider=gem,
+        settings=cfg,
+    )
+
+    if not retrieved:
+        return {
+            "status": "not_found",
+            "message": "I couldn't find this in your memory.",
+            "time_filter": time_win.description if time_win else None,
+            "matches": [],
+            "closest_matches": [],
+            "general_knowledge": None,
+        }
+
+    notes_map = {str(n.id): n for n, _, _ in retrieved}
+    scores_map = {str(n.id): (sc, sig) for n, sc, sig in retrieved}
+
+    candidates_payload = [
+        {
+            "id": str(n.id),
+            "title": n.title,
+            "raw_text": n.raw_text,
+            "author_or_speaker": n.author_or_speaker,
+            "source_title": n.source_title,
+            "note_type": n.note_type,
+            "saved_at": _format_local_dt(n.created_at, user.timezone),
+        }
+        for n, _, _ in retrieved
+    ]
+
+    llm_plan: RecallAnswerSchema | None = None
+    llm_error: str | None = None
+    try:
+        check_and_consume_ai_call(db, user, calls=1, settings=cfg)
+        llm_plan = gem.answer_recall(
+            query,
+            candidates_payload,
+            allow_general_knowledge=allow_general_knowledge,
+        )
+        db.commit()
+    except GeminiUnavailableError as exc:
+        db.rollback()
+        llm_error = str(exc)
+
+    def build_card(note: Note, confidence: str, reason: str, summary_override: str | None = None, is_closest: bool = False) -> dict[str, Any]:
+        return {
+            "note_id": str(note.id),
+            "original_text": note.raw_text,  # Verbatim original text strictly from DB
+            "short_summary": summary_override or note.summary or (note.raw_text[:180] + ("..." if len(note.raw_text) > 180 else "")),
+            "author_or_speaker": note.author_or_speaker or "not recorded",
+            "source_title": note.source_title or "not recorded",
+            "note_type": note.note_type or "not recorded",
+            "saved_at": _format_local_dt(note.created_at, user.timezone),
+            "edited_at": _format_local_dt(note.updated_at, user.timezone) if note.updated_at else None,
+            "confidence": confidence,
+            "confidence_reason": reason,
+            "label": "closest matches, not confirmed" if is_closest else None,
+            "title": note.title,
+        }
+
+    if llm_plan is not None:
+        if not llm_plan.found_strong_match:
+            closest = []
+            for n, sc, sig in retrieved[:3]:
+                conf, reason = _compute_heuristic_confidence(sc, sig)
+                closest.append(build_card(n, "low" if conf == "low" else conf, reason, is_closest=True))
+            return {
+                "status": "not_found",
+                "message": "I couldn't find this in your memory.",
+                "time_filter": time_win.description if time_win else None,
+                "matches": [],
+                "closest_matches": closest,
+                "general_knowledge": (
+                    {"label": "Not from your memory", "text": llm_plan.general_knowledge_addition}
+                    if allow_general_knowledge and llm_plan.general_knowledge_addition
+                    else None
+                ),
+            }
+
+        cards = []
+        seen_ids: set[str] = set()
+        for cit in llm_plan.citations:
+            if cit.note_id in notes_map and cit.note_id not in seen_ids:
+                seen_ids.add(cit.note_id)
+                cards.append(
+                    build_card(
+                        notes_map[cit.note_id],
+                        cit.confidence,
+                        cit.confidence_reason,
+                        summary_override=cit.short_summary,
+                    )
+                )
+        if not cards:
+            top_n, top_sc, top_sig = retrieved[0]
+            conf, reason = _compute_heuristic_confidence(top_sc, top_sig)
+            cards.append(build_card(top_n, conf, reason))
+
+        return {
+            "status": "matched",
+            "message": llm_plan.answer_overview,
+            "time_filter": time_win.description if time_win else None,
+            "matches": cards,
+            "closest_matches": [],
+            "general_knowledge": (
+                {"label": "Not from your memory", "text": llm_plan.general_knowledge_addition}
+                if allow_general_knowledge and llm_plan.general_knowledge_addition
+                else None
+            ),
+        }
+
+    # Deterministic fallback when Gemini chat is unavailable: still surface grounded hybrid matches!
+    cards = []
+    strong_found = False
+    for n, sc, sig in retrieved[:3]:
+        conf, reason = _compute_heuristic_confidence(sc, sig)
+        if conf in ("high", "medium"):
+            strong_found = True
+        cards.append(build_card(n, conf, reason, is_closest=not strong_found))
+
+    if not strong_found:
+        return {
+            "status": "not_found",
+            "message": "I couldn't find this in your memory.",
+            "time_filter": time_win.description if time_win else None,
+            "matches": [],
+            "closest_matches": cards,
+            "general_knowledge": None,
+            "llm_degraded": llm_error is not None,
+        }
+
+    return {
+        "status": "matched",
+        "message": "Here are the closest matching memories from your notes.",
+        "time_filter": time_win.description if time_win else None,
+        "matches": cards,
+        "closest_matches": [],
+        "general_knowledge": None,
+        "llm_degraded": llm_error is not None,
+    }

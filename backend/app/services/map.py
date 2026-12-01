@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import uuid
+from collections import defaultdict
+from datetime import datetime, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Note, User
+
+
+def build_memory_map(
+    db: Session,
+    user: User,
+    *,
+    author_filter: str | None = None,
+    source_filter: str | None = None,
+    topic_filter: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    max_nodes: int = 60,
+) -> dict[str, Any]:
+    """
+    Build user-scoped Memory Map graph.
+    Nodes: Sources, Authors/speakers, and Important notes (importance >= 4 or is_pinned).
+    Edges: author-source, source-note, author-note, and shared-topic links.
+    Caps visible nodes around max_nodes (~60) and collapses excess into calm cluster nodes.
+    """
+    notes = list(
+        db.execute(
+            select(Note)
+            .where(Note.user_id == user.id, Note.deleted_at.is_(None))
+            .order_by(Note.created_at.desc())
+        ).scalars().all()
+    )
+
+    try:
+        tz = ZoneInfo(user.timezone or "UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+
+    # Gather filter facets from all active notes
+    all_authors: set[str] = set()
+    all_sources: set[str] = set()
+    all_topics: set[str] = set()
+    for n in notes:
+        if n.author_or_speaker:
+            all_authors.add(n.author_or_speaker.strip())
+        if n.source_title:
+            all_sources.add(n.source_title.strip())
+        for t in n.topics or []:
+            if t and t.strip():
+                all_topics.add(t.strip())
+
+    # Apply user filters
+    filtered_notes: list[Note] = []
+    for n in notes:
+        if author_filter and (n.author_or_speaker or "").strip().lower() != author_filter.strip().lower():
+            continue
+        if source_filter and (n.source_title or "").strip().lower() != source_filter.strip().lower():
+            continue
+        if topic_filter and topic_filter.strip().lower() not in {t.strip().lower() for t in (n.topics or [])}:
+            continue
+        if date_from and n.created_at < date_from:
+            continue
+        if date_to and n.created_at > date_to:
+            continue
+        filtered_notes.append(n)
+
+    raw_nodes: dict[str, dict[str, Any]] = {}
+    edge_set: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def add_edge(src: str, tgt: str, relation: str, label: str = "") -> None:
+        if src == tgt:
+            return
+        pair = (src, tgt, relation) if src < tgt or relation != "shared_topic" else (tgt, src, relation)
+        if pair not in edge_set:
+            edge_set[pair] = {
+                "source": pair[0],
+                "target": pair[1],
+                "relation": relation,
+                "label": label,
+            }
+
+    important_notes: list[Note] = []
+    for n in filtered_notes:
+        author_id: str | None = None
+        source_id: str | None = None
+
+        if n.author_or_speaker and n.author_or_speaker.strip():
+            aname = n.author_or_speaker.strip()
+            author_id = f"author:{aname.lower()}"
+            if author_id not in raw_nodes:
+                raw_nodes[author_id] = {
+                    "id": author_id,
+                    "kind": "author",
+                    "label": aname,
+                    "val": 6,
+                    "scope_type": "author",
+                    "scope_value": aname,
+                    "note_count": 0,
+                }
+            raw_nodes[author_id]["note_count"] += 1
+
+        if n.source_title and n.source_title.strip():
+            sname = n.source_title.strip()
+            source_id = f"source:{sname.lower()}"
+            if source_id not in raw_nodes:
+                raw_nodes[source_id] = {
+                    "id": source_id,
+                    "kind": "source",
+                    "label": sname,
+                    "val": 7,
+                    "scope_type": "source",
+                    "scope_value": sname,
+                    "source_type": n.source_type,
+                    "note_count": 0,
+                }
+            raw_nodes[source_id]["note_count"] += 1
+
+        if author_id and source_id:
+            add_edge(author_id, source_id, "author_source", "created")
+
+        is_important = n.is_pinned or (n.importance is not None and n.importance >= 4)
+        if is_important:
+            important_notes.append(n)
+            note_node_id = f"note:{n.id}"
+            raw_nodes[note_node_id] = {
+                "id": note_node_id,
+                "kind": "note",
+                "label": n.title or (n.raw_text[:36] + ("..." if len(n.raw_text) > 36 else "")),
+                "val": 9 if n.is_pinned else 6,
+                "note_id": str(n.id),
+                "scope_type": "note",
+                "scope_value": str(n.id),
+                "is_pinned": n.is_pinned,
+                "importance": n.importance,
+                "raw_text": n.raw_text,
+                "summary": n.summary,
+                "author_or_speaker": n.author_or_speaker,
+                "source_title": n.source_title,
+                "topics": n.topics or [],
+                "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
+                "updated_at_local": n.updated_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z") if n.updated_at else None,
+            }
+            if source_id:
+                add_edge(source_id, note_node_id, "source_note", "from source")
+            elif author_id:
+                add_edge(author_id, note_node_id, "author_note", "by author")
+
+    # Shared topics edges between important notes
+    topic_index: dict[str, list[Note]] = defaultdict(list)
+    for n in important_notes:
+        for t in n.topics or []:
+            norm_t = t.strip().lower()
+            if norm_t:
+                topic_index[norm_t].append(n)
+    for norm_t, grp in topic_index.items():
+        if len(grp) < 2:
+            continue
+        # Connect linearly/star within topic to avoid O(N^2) hairball clutter
+        anchor = grp[0]
+        for other in grp[1:8]:
+            add_edge(f"note:{anchor.id}", f"note:{other.id}", "shared_topic", norm_t)
+
+    # Compute node degrees and cap at max_nodes (~60)
+    degree: dict[str, int] = defaultdict(int)
+    for e in edge_set.values():
+        degree[e["source"]] += 1
+        degree[e["target"]] += 1
+
+    all_node_list = list(raw_nodes.values())
+    if len(all_node_list) <= max_nodes:
+        visible_nodes = all_node_list
+        visible_ids = {n["id"] for n in visible_nodes}
+        visible_links = [
+            e for e in edge_set.values() if e["source"] in visible_ids and e["target"] in visible_ids
+        ]
+        collapsed_count = 0
+    else:
+        def priority_key(node: dict[str, Any]) -> tuple[int, int, int]:
+            pinned = 1 if node.get("is_pinned") else 0
+            imp = int(node.get("importance") or node.get("note_count") or 1)
+            deg = degree.get(node["id"], 0)
+            return (pinned, deg, imp)
+
+        sorted_nodes = sorted(all_node_list, key=priority_key, reverse=True)
+        keep_budget = max(10, max_nodes - 3)
+        visible_nodes = sorted_nodes[:keep_budget]
+        hidden_nodes = sorted_nodes[keep_budget:]
+        visible_ids = {n["id"] for n in visible_nodes}
+        collapsed_count = len(hidden_nodes)
+
+        # Group hidden nodes by kind into calm cluster summary nodes
+        clusters: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for hn in hidden_nodes:
+            clusters[hn["kind"]].append(hn)
+
+        cluster_id_map: dict[str, str] = {}
+        for kind, items in clusters.items():
+            cid = f"cluster:{kind}"
+            label_word = {"author": "Authors", "source": "Sources", "note": "More Notes"}.get(kind, "More")
+            visible_nodes.append(
+                {
+                    "id": cid,
+                    "kind": "cluster",
+                    "cluster_kind": kind,
+                    "label": f"+{len(items)} {label_word}",
+                    "val": 8,
+                    "count": len(items),
+                    "items": [{"id": i["id"], "label": i["label"]} for i in items[:20]],
+                }
+            )
+            visible_ids.add(cid)
+            for item in items:
+                cluster_id_map[item["id"]] = cid
+
+        remapped_links: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for e in edge_set.values():
+            s = e["source"] if e["source"] in visible_ids else cluster_id_map.get(e["source"])
+            t = e["target"] if e["target"] in visible_ids else cluster_id_map.get(e["target"])
+            if not s or not t or s == t:
+                continue
+            key = (s, t, e["relation"])
+            if key not in remapped_links:
+                remapped_links[key] = {"source": s, "target": t, "relation": e["relation"], "label": e["label"]}
+        visible_links = list(remapped_links.values())
+
+    return {
+        "nodes": visible_nodes,
+        "links": visible_links,
+        "stats": {
+            "total_active_notes": len(notes),
+            "filtered_notes": len(filtered_notes),
+            "total_graph_nodes": len(all_node_list),
+            "visible_nodes": len(visible_nodes),
+            "collapsed_nodes": collapsed_count,
+        },
+        "facets": {
+            "authors": sorted(all_authors),
+            "sources": sorted(all_sources),
+            "topics": sorted(all_topics),
+        },
+    }

@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import re
+import socket
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import uvicorn
+from playwright.sync_api import sync_playwright
+
+from app.main import create_app
+from app.services.gemini_client import set_gemini_provider_override
+from tests.test_capture_recall_edit_digest import FakeGeminiProvider
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
+    dist_index = PROJECT_ROOT / "frontend" / "dist" / "index.html"
+    assert dist_index.exists(), "Build frontend before running Playwright E2E tests."
+
+    set_gemini_provider_override(FakeGeminiProvider(fail=False))
+    app = create_app()
+    port = _free_port()
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    # Wait until HTTP server accepts connections
+    for _ in range(50):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                break
+        except OSError:
+            time.sleep(0.1)
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context()
+            page = context.new_page()
+            console_errors: list[str] = []
+            page.on("console", lambda m: console_errors.append(f"{m.type}: {m.text}") if m.type == "error" else None)
+            page.on("pageerror", lambda err: console_errors.append(f"pageerror: {err}"))
+
+            # 1. Signup
+            page.goto(base_url, wait_until="networkidle")
+            assert "Project -QA1226" in page.title()
+            page.get_by_role("button", name="Create account").click()
+            page.locator("#signup-email").fill("e2e@example.com")
+            page.locator("#signup-password").fill("StrongE2EPass123!")
+            page.locator("#signup-confirm").fill("StrongE2EPass123!")
+            page.locator("form button[type='submit']").click()
+
+            # 2. OTP verification (read OTP delivered to RecordingMailer)
+            try:
+                page.locator("#otp-code").wait_for(state="visible", timeout=5000)
+            except Exception:
+                alert = page.locator("[role='alert']").all_inner_texts()
+                raise AssertionError(f"OTP input did not appear. alerts={alert}, console={console_errors}, html_snippet={page.content()[:600]}")
+            assert len(recording_mailer.sent) >= 1
+            m = re.search(r"\b(\d{6})\b", recording_mailer.sent[-1].text_body)
+            assert m, "Expected 6-digit OTP in email"
+            page.locator("#otp-code").fill(m.group(1))
+            page.get_by_role("button", name="Verify & continue").click()
+
+            # 3. Capture page: auto-focused box, draft persisted in localStorage, Enter saves
+            textarea = page.get_by_label("Write a thought, quote, or note")
+            textarea.wait_for(state="visible", timeout=5000)
+            note_text = "From James Clear's Atomic Habits: You fall to the level of your systems."
+            textarea.fill(note_text)
+            draft_val = page.evaluate(
+                "() => Object.keys(localStorage).filter(k => k.startsWith('qa1226_draft_')).map(k => localStorage.getItem(k))[0]"
+            )
+            assert draft_val == note_text
+
+            textarea.press("Enter")
+            card = page.get_by_test_id("memory-card")
+            card.wait_for(state="visible", timeout=10000)
+            assert "You fall to the level of your systems." in card.inner_text()
+
+            # Verify localStorage draft cleared after server save confirmation
+            draft_after = page.evaluate(
+                "() => Object.keys(localStorage).filter(k => k.startsWith('qa1226_draft_')).length"
+            )
+            assert draft_after == 0
+
+            # 4. Recall chat
+            page.get_by_role("link", name="Recall").click()
+            page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").fill(
+                "levl of your systms"
+            )
+            page.get_by_role("button", name="Ask memory").click()
+            page.locator("blockquote", has_text="You fall to the level of your systems.").first.wait_for(
+                state="visible", timeout=10000
+            )
+
+            # 5. Memory Map & Profile verification
+            page.get_by_role("link", name="Memory Map").click()
+            page.get_by_role("heading", name="Memory Map").wait_for(state="visible", timeout=5000)
+
+            page.get_by_role("link", name="Profile").click()
+            assert page.locator("#profile-email").get_attribute("readonly") is not None
+            page.locator("#profile-name").fill("E2E Owner")
+            page.locator("#profile-about").fill("Building calm personal knowledge habits.")
+            page.get_by_role("button", name="Save").click()
+            page.get_by_text("Profile saved.").wait_for(state="visible", timeout=5000)
+
+            # 6. Draft protection under transient save failure + automatic retry
+            page.get_by_role("link", name="Capture").click()
+            fail_once = {"failed": False}
+
+            def intercept_notes(route):
+                if route.request.method == "POST" and not fail_once["failed"]:
+                    fail_once["failed"] = True
+                    route.fulfill(status=503, content_type="application/json", body='{"detail":"Temporary outage"}')
+                    return
+                route.continue_()
+
+            page.route("**/api/notes", intercept_notes)
+            box = page.get_by_label("Write a thought, quote, or note")
+            box.fill("Draft resilience note under temporary server failure.")
+            box.press("Enter")
+            page.get_by_text("Not saved yet - retrying").wait_for(state="visible", timeout=5000)
+            assert box.input_value() == "Draft resilience note under temporary server failure."
+            # Wait for automatic retry (~2s) to succeed and clear box + localStorage
+            page.locator("blockquote", has_text="Draft resilience note under temporary server failure.").first.wait_for(
+                state="visible", timeout=10000
+            )
+            assert box.input_value() == ""
+            page.unroute("**/api/notes")
+
+            # 7. Notes page -> Edit -> Trash -> Restore
+            page.get_by_role("link", name="Notes").click()
+            page.locator("article", has_text="You fall to the level of your systems.").get_by_role("button", name="Edit").click()
+            dialog = page.get_by_role("dialog")
+            dialog.wait_for(state="visible", timeout=5000)
+            dialog.get_by_label("Note raw text").fill(
+                "Edited memory: You fall to the level of your systems every day."
+            )
+            dialog.get_by_role("button", name="Save text").click()
+            page.get_by_text("Note text saved").wait_for(state="visible", timeout=5000)
+            dialog.get_by_role("button", name="Close").click()
+            page.locator("blockquote", has_text="Edited memory: You fall to the level of your systems every day.").first.wait_for(
+                state="visible", timeout=5000
+            )
+
+            # Move to Trash -> switch to Trash view -> Restore -> verify back in Active Notes
+            edited_card = page.locator("div.space-y-2", has_text="Edited memory: You fall to the level of your systems every day.")
+            edited_card.get_by_role("button", name="Move to Trash").click()
+            page.locator("blockquote", has_text="Edited memory: You fall to the level of your systems every day.").wait_for(
+                state="hidden", timeout=5000
+            )
+            page.get_by_role("button", name="Trash", exact=True).click()
+            page.locator("blockquote", has_text="Edited memory: You fall to the level of your systems every day.").first.wait_for(
+                state="visible", timeout=5000
+            )
+            page.get_by_role("button", name="Restore").first.click()
+            page.get_by_text("Trash is empty.").wait_for(state="visible", timeout=5000)
+            page.get_by_role("button", name="View Active Notes").click()
+            page.locator("blockquote", has_text="Edited memory: You fall to the level of your systems every day.").first.wait_for(
+                state="visible", timeout=5000
+            )
+
+            # 8. Logout
+            page.get_by_role("button", name="Log out").click()
+            page.locator("#login-email").wait_for(state="visible", timeout=5000)
+
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

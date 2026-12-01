@@ -1,0 +1,132 @@
+export interface UserInfo {
+  id: string;
+  email: string;
+  name: string;
+  about_me?: string;
+  social_links?: SocialLink[];
+  timezone: string;
+  digest_unsubscribed?: boolean;
+  created_at?: string;
+}
+
+export interface SocialLink {
+  label: string;
+  url: string;
+}
+
+export interface HabitStats {
+  days_written: number;
+  total_memories: number;
+  this_week: number;
+}
+
+export interface Note {
+  id: string;
+  raw_text: string;
+  raw_checksum: string;
+  version: number;
+  enrichment_status: 'pending' | 'processing' | 'completed' | 'failed';
+  enrichment_error?: string | null;
+  title?: string | null;
+  summary?: string | null;
+  note_type?: string | null;
+  author_or_speaker?: string | null;
+  source_title?: string | null;
+  source_type?: string | null;
+  topics: string[];
+  tags: string[];
+  importance?: number | null;
+  importance_reason?: string | null;
+  is_pinned: boolean;
+  manual_overrides: string[];
+  created_at: string;
+  created_at_local: string;
+  updated_at?: string | null;
+  updated_at_local?: string | null;
+  deleted_at?: string | null;
+}
+
+export interface NoteRevision {
+  id: string;
+  version: number;
+  raw_text: string;
+  raw_checksum: string;
+  metadata_snapshot: Record<string, unknown>;
+  change_reason: string;
+  created_at: string;
+}
+
+export interface RecallMatch {
+  note_id: string;
+  original_text: string;
+  short_summary: string;
+  author_or_speaker: string;
+  source_title: string;
+  note_type: string;
+  saved_at: string;
+  edited_at?: string | null;
+  confidence: 'high' | 'medium' | 'low';
+  confidence_reason: string;
+  label?: string | null;
+  title?: string | null;
+}
+
+export interface RecallResponse {
+  status: 'matched' | 'not_found';
+  message: string;
+  time_filter?: string | null;
+  matches: RecallMatch[];
+  closest_matches: RecallMatch[];
+  general_knowledge?: { label: string; text: string } | null;
+  llm_degraded?: boolean;
+}
+
+export interface MapNode {
+  id: string;
+  kind: 'author' | 'source' | 'note' | 'cluster';
+  label: string;
+  val: number;
+  scope_type?: string;
+  scope_value?: string;
+  note_id?: string;
+  is_pinned?: boolean;
+  importance?: number | null;
+  raw_text?: string;
+  summary?: string | null;
+  author_or_speaker?: string | null;
+  source_title?: string | null;
+  source_type?: string | null;
+  topics?: string[];
+  created_at_local?: string;
+  updated_at_local?: string | null;
+  note_count?: number;
+  count?: number;
+  cluster_kind?: string;
+  items?: { id: string; label: string }[];
+  x?: number;
+  y?: number;
+}
+
+export interface MapLink {
+  source: string | MapNode;
+  target: string | MapNode;
+  relation: string;
+  label: string;
+}
+
+export interface MapResponse {
+  nodes: MapNode[];
+  links: MapLink[];
+  stats: {
+    total_active_notes: number;
+    filtered_notes: number;
+    total_graph_nodes: number;
+    visible_nodes: number;
+    collapsed_nodes: number;
+  };
+  facets: {
+    authors: string[];
+    sources: string[];
+    topics: string[];
+  };
+}

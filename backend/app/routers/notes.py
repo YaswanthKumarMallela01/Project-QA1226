@@ -1,0 +1,340 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from collections.abc import AsyncIterable
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.deps import get_current_user, require_csrf
+from app.models import Note, User
+from app.services.enrichment import note_to_dict, progress_bus, run_enrichment_background
+from app.services.notes import (
+    NoteServiceError,
+    create_note_raw,
+    edit_note_details,
+    edit_note_text,
+    export_user_data_zip,
+    get_user_note,
+    list_note_revisions,
+    permanent_delete_note,
+    restore_note_revision,
+    restore_trashed_note,
+    soft_delete_note,
+)
+
+router = APIRouter(prefix="/api/notes", tags=["notes"])
+
+
+class CreateNoteRequest(BaseModel):
+    raw_text: str = Field(min_length=1, max_length=10000)
+
+
+class EditNoteTextRequest(BaseModel):
+    raw_text: str = Field(min_length=1, max_length=10000)
+    expected_version: int = Field(ge=1)
+
+
+class EditNoteDetailsRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+    title: str | None = None
+    summary: str | None = None
+    note_type: str | None = None
+    author_or_speaker: str | None = None
+    source_title: str | None = None
+    source_type: str | None = None
+    topics: list[str] | None = None
+    tags: list[str] | None = None
+    importance: int | None = None
+    importance_reason: str | None = None
+    is_pinned: bool | None = None
+
+
+class RestoreRevisionRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+
+
+class PermanentDeleteRequest(BaseModel):
+    confirm: bool = False
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def capture_note(
+    payload: CreateNoteRequest,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        note = create_note_raw(db, user, payload.raw_text)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code})
+
+    # Publish immediate Saving event and run enrichment asynchronously
+    progress_bus.publish(str(note.id), {"stage": "Saving", "status": "completed", "note_id": str(note.id)})
+    background_tasks.add_task(run_enrichment_background, note.id, False)
+    return {"note": note_to_dict(note, user.timezone)}
+
+
+@router.get("/{note_id}/stream", response_class=EventSourceResponse)
+async def stream_note_progress(
+    note_id: uuid.UUID,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AsyncIterable[ServerSentEvent]:
+    try:
+        note = get_user_note(db, user.id, note_id, include_deleted=False)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    nid = str(note.id)
+    history, queue = progress_bus.subscribe(nid)
+    try:
+        sent_stored = False
+        for ev in history:
+            yield ServerSentEvent(event="progress", data=json.dumps(ev))
+            if ev.get("stage") == "Stored":
+                sent_stored = True
+
+        # If note already reached terminal state before SSE subscribed and bus had no final event
+        if not sent_stored and note.enrichment_status == "completed":
+            yield ServerSentEvent(
+                event="progress",
+                data=json.dumps(
+                    {
+                        "stage": "Stored",
+                        "status": "completed",
+                        "enrichment_status": "completed",
+                        "note_id": nid,
+                        "note": note_to_dict(note, user.timezone),
+                    }
+                ),
+            )
+            return
+
+        if sent_stored:
+            return
+
+        while True:
+            if await request.is_disconnected():
+                break
+            try:
+                ev = await asyncio.wait_for(queue.get(), timeout=20.0)
+            except asyncio.TimeoutError:
+                yield ServerSentEvent(comment="keepalive")
+                continue
+            if ev is None:
+                break
+            yield ServerSentEvent(event="progress", data=json.dumps(ev))
+            if ev.get("stage") == "Stored":
+                break
+    finally:
+        progress_bus.unsubscribe(nid, queue)
+
+
+@router.get("")
+def list_notes(
+    q: str | None = Query(default=None),
+    trash: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    stmt = select(Note).where(Note.user_id == user.id)
+    if trash:
+        stmt = stmt.where(Note.deleted_at.is_not(None))
+    else:
+        stmt = stmt.where(Note.deleted_at.is_(None))
+
+    if q and q.strip():
+        like_pat = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Note.raw_text.ilike(like_pat),
+                func.coalesce(Note.title, "").ilike(like_pat),
+                func.coalesce(Note.author_or_speaker, "").ilike(like_pat),
+                func.coalesce(Note.source_title, "").ilike(like_pat),
+            )
+        )
+
+    total = int(
+        db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
+    )
+    rows = db.execute(
+        stmt.order_by(Note.created_at.desc()).offset(offset).limit(limit)
+    ).scalars().all()
+    return {
+        "total": total,
+        "notes": [note_to_dict(n, user.timezone) for n in rows],
+    }
+
+
+@router.get("/export")
+def export_my_data(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    zip_bytes = export_user_data_zip(db, user)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="project-qa1226-export.zip"'},
+    )
+
+
+@router.get("/{note_id}")
+def get_note(
+    note_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        note = get_user_note(db, user.id, note_id, include_deleted=True)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return {"note": note_to_dict(note, user.timezone)}
+
+
+@router.put("/{note_id}/text")
+def update_note_text(
+    note_id: uuid.UUID,
+    payload: EditNoteTextRequest,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        note = edit_note_text(
+            db,
+            user,
+            note_id,
+            raw_text=payload.raw_text,
+            expected_version=payload.expected_version,
+        )
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code})
+
+    background_tasks.add_task(run_enrichment_background, note.id, False)
+    return {"note": note_to_dict(note, user.timezone)}
+
+
+@router.patch("/{note_id}/details")
+def update_note_details(
+    note_id: uuid.UUID,
+    payload: EditNoteDetailsRequest,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    updates = payload.model_dump(exclude={"expected_version"}, exclude_unset=True)
+    try:
+        note = edit_note_details(
+            db,
+            user,
+            note_id,
+            expected_version=payload.expected_version,
+            updates=updates,
+        )
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code})
+    return {"note": note_to_dict(note, user.timezone)}
+
+
+@router.get("/{note_id}/revisions")
+def get_revisions(
+    note_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        revs = list_note_revisions(db, user.id, note_id)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    return {
+        "revisions": [
+            {
+                "id": str(r.id),
+                "version": r.version,
+                "raw_text": r.raw_text,
+                "raw_checksum": r.raw_checksum,
+                "metadata_snapshot": r.metadata_snapshot,
+                "change_reason": r.change_reason,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in revs
+        ]
+    }
+
+
+@router.post("/{note_id}/revisions/{revision_id}/restore")
+def restore_revision_endpoint(
+    note_id: uuid.UUID,
+    revision_id: uuid.UUID,
+    payload: RestoreRevisionRequest,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        note = restore_note_revision(
+            db,
+            user,
+            note_id,
+            revision_id,
+            expected_version=payload.expected_version,
+        )
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code})
+
+    if note.enrichment_status == "pending":
+        background_tasks.add_task(run_enrichment_background, note.id, True)
+    return {"note": note_to_dict(note, user.timezone)}
+
+
+@router.delete("/{note_id}")
+def move_to_trash(
+    note_id: uuid.UUID,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        note = soft_delete_note(db, user, note_id)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return {"note": note_to_dict(note, user.timezone)}
+
+
+@router.post("/{note_id}/restore")
+def restore_from_trash(
+    note_id: uuid.UUID,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        note = restore_trashed_note(db, user, note_id)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+    return {"note": note_to_dict(note, user.timezone)}
+
+
+@router.delete("/{note_id}/permanent")
+def delete_permanently(
+    note_id: uuid.UUID,
+    payload: PermanentDeleteRequest,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    try:
+        permanent_delete_note(db, user, note_id, confirm=payload.confirm)
+    except NoteServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code})
+    return {"deleted": True}

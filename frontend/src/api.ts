@@ -1,0 +1,306 @@
+import type {
+  HabitStats,
+  MapResponse,
+  Note,
+  NoteRevision,
+  RecallResponse,
+  SocialLink,
+  UserInfo,
+} from './types';
+
+let inMemoryCsrf: string | null = null;
+
+function readCookie(name: string): string | null {
+  try {
+    const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCsrfToken(token: string | null): void {
+  inMemoryCsrf = token;
+}
+
+export function getCsrfToken(): string | null {
+  return inMemoryCsrf || readCookie('qa1226_csrf');
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  canResend?: boolean;
+
+  constructor(message: string, status: number, code?: string, canResend?: boolean) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.canResend = canResend;
+  }
+}
+
+async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const headers = new Headers(options.headers || {});
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const csrf = getCsrfToken();
+    if (csrf) {
+      headers.set('X-CSRF-Token', csrf);
+    }
+  }
+
+  const resp = await fetch(url, {
+    ...options,
+    method,
+    headers,
+    credentials: 'include',
+  });
+
+  if (!resp.ok) {
+    let msg = `Request failed (${resp.status})`;
+    let code: string | undefined;
+    let canResend: boolean | undefined;
+    try {
+      const data = await resp.json();
+      if (typeof data.detail === 'string') {
+        msg = data.detail;
+      } else if (Array.isArray(data.detail) && data.detail.length > 0) {
+        msg = data.detail[0]?.msg || msg;
+      } else if (data.detail && typeof data.detail === 'object') {
+        msg = data.detail.message || msg;
+        code = data.detail.code;
+        canResend = data.detail.can_resend;
+      }
+    } catch {
+      // keep fallback message
+    }
+    throw new ApiError(msg, resp.status, code, canResend);
+  }
+
+  if (resp.status === 204) {
+    return undefined as T;
+  }
+  return resp.json() as Promise<T>;
+}
+
+export const api = {
+  async getMe(): Promise<{ csrf_token: string; user: UserInfo }> {
+    const res = await apiFetch<{ csrf_token: string; user: UserInfo }>('/api/auth/me');
+    setCsrfToken(res.csrf_token);
+    return res;
+  },
+
+  signup(payload: {
+    email: string;
+    password: string;
+    confirm_password: string;
+    timezone: string;
+  }): Promise<{ message: string; email: string; requires_verification: boolean }> {
+    return apiFetch('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async verifyOtp(payload: {
+    email: string;
+    otp: string;
+  }): Promise<{ csrf_token: string; user: UserInfo }> {
+    const res = await apiFetch<{ csrf_token: string; user: UserInfo }>('/api/auth/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setCsrfToken(res.csrf_token);
+    return res;
+  },
+
+  resendOtp(email: string): Promise<{ message: string }> {
+    return apiFetch('/api/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  async login(payload: {
+    email: string;
+    password: string;
+  }): Promise<{ csrf_token: string; user: UserInfo }> {
+    const res = await apiFetch<{ csrf_token: string; user: UserInfo }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    setCsrfToken(res.csrf_token);
+    return res;
+  },
+
+  async logout(): Promise<void> {
+    await apiFetch('/api/auth/logout', { method: 'POST' });
+    setCsrfToken(null);
+  },
+
+  forgotPassword(email: string): Promise<{ message: string }> {
+    return apiFetch('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  resetPassword(payload: {
+    email: string;
+    otp: string;
+    new_password: string;
+    confirm_password: string;
+  }): Promise<{ message: string }> {
+    return apiFetch('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  captureNote(raw_text: string): Promise<{ note: Note }> {
+    return apiFetch('/api/notes', {
+      method: 'POST',
+      body: JSON.stringify({ raw_text }),
+    });
+  },
+
+  listNotes(params?: { q?: string; trash?: boolean }): Promise<{ total: number; notes: Note[] }> {
+    const sp = new URLSearchParams();
+    if (params?.q) sp.set('q', params.q);
+    if (params?.trash) sp.set('trash', 'true');
+    const qs = sp.toString();
+    return apiFetch(`/api/notes${qs ? `?${qs}` : ''}`);
+  },
+
+  getNote(noteId: string): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}`);
+  },
+
+  editNoteText(noteId: string, raw_text: string, expected_version: number): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}/text`, {
+      method: 'PUT',
+      body: JSON.stringify({ raw_text, expected_version }),
+    });
+  },
+
+  editNoteDetails(
+    noteId: string,
+    payload: {
+      expected_version: number;
+      title?: string | null;
+      summary?: string | null;
+      note_type?: string | null;
+      author_or_speaker?: string | null;
+      source_title?: string | null;
+      source_type?: string | null;
+      topics?: string[];
+      tags?: string[];
+      importance?: number | null;
+      importance_reason?: string | null;
+      is_pinned?: boolean;
+    },
+  ): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}/details`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getRevisions(noteId: string): Promise<{ revisions: NoteRevision[] }> {
+    return apiFetch(`/api/notes/${noteId}/revisions`);
+  },
+
+  restoreRevision(noteId: string, revisionId: string, expected_version: number): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}/revisions/${revisionId}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_version }),
+    });
+  },
+
+  moveToTrash(noteId: string): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}`, { method: 'DELETE' });
+  },
+
+  restoreFromTrash(noteId: string): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}/restore`, { method: 'POST' });
+  },
+
+  deletePermanently(noteId: string): Promise<{ deleted: boolean }> {
+    return apiFetch(`/api/notes/${noteId}/permanent`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirm: true }),
+    });
+  },
+
+  recall(payload: {
+    query: string;
+    allow_general_knowledge?: boolean;
+    scope_type?: string | null;
+    scope_value?: string | null;
+    scope_note_id?: string | null;
+  }): Promise<RecallResponse> {
+    return apiFetch('/api/recall', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getMap(params?: {
+    author?: string;
+    source?: string;
+    topic?: string;
+    date_from?: string;
+    date_to?: string;
+  }): Promise<MapResponse> {
+    const sp = new URLSearchParams();
+    if (params?.author) sp.set('author', params.author);
+    if (params?.source) sp.set('source', params.source);
+    if (params?.topic) sp.set('topic', params.topic);
+    if (params?.date_from) sp.set('date_from', params.date_from);
+    if (params?.date_to) sp.set('date_to', params.date_to);
+    const qs = sp.toString();
+    return apiFetch(`/api/map${qs ? `?${qs}` : ''}`);
+  },
+
+  togglePin(noteId: string, is_pinned: boolean, expected_version?: number): Promise<{ note: Note }> {
+    return apiFetch(`/api/notes/${noteId}/pin`, {
+      method: 'POST',
+      body: JSON.stringify({ is_pinned, expected_version }),
+    });
+  },
+
+  getProfile(): Promise<{
+    email: string;
+    name: string;
+    about_me: string;
+    social_links: SocialLink[];
+    timezone: string;
+  }> {
+    return apiFetch('/api/profile');
+  },
+
+  updateProfile(payload: {
+    name: string;
+    about_me: string;
+    social_links: SocialLink[];
+  }): Promise<{
+    email: string;
+    name: string;
+    about_me: string;
+    social_links: SocialLink[];
+    timezone: string;
+  }> {
+    return apiFetch('/api/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getStats(): Promise<HabitStats> {
+    return apiFetch('/api/stats');
+  },
+};

@@ -1,0 +1,388 @@
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.config import Settings
+from app.main import create_app
+from app.models import DigestLog, Entity, Note, NoteEntity, User
+from app.services.backup import create_and_verify_backup
+from app.services.digest import run_digest_tick
+from app.services.enrichment import enrich_note, retry_pending_enrichments
+from app.services.gemini_client import (
+    DigestInsightSchema,
+    GeminiProvider,
+    GeminiUnavailableError,
+    NoteExtractionSchema,
+    RecallAnswerSchema,
+    RecallCitationPlan,
+    StarterDigestSchema,
+    sanitize_extraction,
+    set_gemini_provider_override,
+)
+from app.services.notes import (
+    NoteServiceError,
+    create_note_raw,
+    edit_note_details,
+    edit_note_text,
+    list_note_revisions,
+    permanent_delete_note,
+    purge_expired_trash,
+    restore_note_revision,
+    restore_trashed_note,
+    soft_delete_note,
+)
+from app.services.retrieval import answer_recall_query, parse_time_filter
+from app.services.security import hash_password, sign_unsubscribe_token
+
+
+class FakeGeminiProvider(GeminiProvider):
+    def __init__(self, *, fail: bool = False):
+        self.fail = fail
+
+    def _vec_for_text(self, text: str) -> list[float]:
+        # Deterministic 768-dim normalized bag-of-trigrams vector for realistic local semantic matching
+        dim = 768
+        vec = [0.0] * dim
+        low = text.lower()
+        for i in range(max(1, len(low) - 2)):
+            tri = low[i : i + 3]
+            idx = int(hashlib.md5(tri.encode("utf-8")).hexdigest()[:8], 16) % dim
+            vec[idx] += 1.0
+        norm = sum(x * x for x in vec) ** 0.5
+        return [x / norm for x in vec] if norm > 0 else vec
+
+    def embed_text(self, text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> tuple[list[float], str, int]:
+        if self.fail:
+            raise GeminiUnavailableError("Simulated Gemini outage")
+        v = self._vec_for_text(text)
+        return v, "gemini-embedding-2", len(v)
+
+    def extract_note_metadata(self, raw_text: str) -> NoteExtractionSchema:
+        if self.fail:
+            raise GeminiUnavailableError("Simulated Gemini outage")
+        low = raw_text.lower()
+        author = "James Clear" if "james clear" in low else None
+        source = "Atomic Habits" if "atomic habits" in low else None
+        source_type = "book" if source else None
+        return sanitize_extraction(
+            NoteExtractionSchema(
+                title="Note title",
+                summary=raw_text[:100],
+                note_type="quote" if "quote" in low or author else "thought",
+                author_or_speaker=author,
+                source_title=source,
+                source_type=source_type,
+                topics=["habits", "systems"] if "systems" in low else ["reflection"],
+                tags=["test"],
+                importance=4,
+                importance_reason="Clear actionable insight.",
+            )
+        )
+
+    def answer_recall(
+        self,
+        query: str,
+        candidates: list[dict[str, str | None]],
+        *,
+        allow_general_knowledge: bool = False,
+    ) -> RecallAnswerSchema:
+        if self.fail:
+            raise GeminiUnavailableError("Simulated Gemini outage")
+        if not candidates:
+            return RecallAnswerSchema(found_strong_match=False, answer_overview="No candidates.")
+        first = candidates[0]
+        return RecallAnswerSchema(
+            found_strong_match=True,
+            answer_overview="Found a matching note in your memory.",
+            citations=[
+                RecallCitationPlan(
+                    note_id=str(first["id"]),
+                    confidence="high",
+                    confidence_reason="Matches key words and phrase structure.",
+                    short_summary=str(first["raw_text"])[:100],
+                )
+            ],
+            general_knowledge_addition="Optional context" if allow_general_knowledge else None,
+        )
+
+    def generate_digest_insights(
+        self,
+        primary_note: dict[str, str | None],
+        secondary_note: dict[str, str | None] | None,
+    ) -> DigestInsightSchema:
+        if self.fail:
+            raise GeminiUnavailableError("Simulated Gemini outage")
+        return DigestInsightSchema(
+            connection_sentence="Both notes circle back to building durable daily systems." if secondary_note else None,
+            question_for_today="Which part of this idea feels most relevant right now?",
+        )
+
+    def generate_starter_digest_thought(self) -> StarterDigestSchema:
+        if self.fail:
+            raise GeminiUnavailableError("Simulated Gemini outage")
+        return StarterDigestSchema(thought_for_today="Notice one quiet insight worth saving today.")
+
+
+def _create_user(db_session, *, email: str = "u@qa1226.test", tz: str = "Asia/Kolkata") -> User:
+    u = User(
+        email=email,
+        password_hash=hash_password("StrongPass123!"),
+        is_verified=True,
+        name="Tester",
+        timezone=tz,
+    )
+    db_session.add(u)
+    db_session.commit()
+    return u
+
+
+def test_save_first_during_gemini_outage_and_retry(db_session):
+    user = _create_user(db_session)
+    failing_gem = FakeGeminiProvider(fail=True)
+    set_gemini_provider_override(failing_gem)
+
+    raw = "You do not rise to the level of your goals. You fall to the level of your systems."
+    note = create_note_raw(db_session, user, raw)
+    enriched = enrich_note(db_session, note.id, provider=failing_gem)
+    assert enriched.raw_text == raw
+    assert enriched.enrichment_status == "pending"
+
+    # Now Gemini recovers and retry_pending_enrichments processes it
+    healthy_gem = FakeGeminiProvider(fail=False)
+    set_gemini_provider_override(healthy_gem)
+    enriched.next_retry_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    db_session.commit()
+
+    processed = retry_pending_enrichments(limit=10)
+    assert processed == 1
+    db_session.expire_all()
+    updated = db_session.execute(select(Note).where(Note.id == note.id)).scalar_one()
+    assert updated.enrichment_status == "completed"
+
+
+def test_extraction_null_handling_and_manual_override_protection(db_session):
+    user = _create_user(db_session)
+    gem = FakeGeminiProvider(fail=False)
+
+    # Note with no author/source mentioned -> must stay None (never guessed)
+    note = create_note_raw(db_session, user, "Walked for 20 minutes and noticed my mind felt clearer.")
+    enrich_note(db_session, note.id, provider=gem)
+    db_session.refresh(note)
+    assert note.author_or_speaker is None
+    assert note.source_title is None
+
+    # User manually sets author_or_speaker; re-extraction must NEVER overwrite manual override
+    note = edit_note_details(
+        db_session,
+        user,
+        note.id,
+        expected_version=note.version,
+        updates={"author_or_speaker": "Personal Journal", "topics": ["walking"]},
+    )
+    assert "author_or_speaker" in note.manual_overrides
+    assert "topics" in note.manual_overrides
+
+    enrich_note(db_session, note.id, provider=gem)
+    db_session.refresh(note)
+    assert note.author_or_speaker == "Personal Journal"
+    assert note.topics == ["walking"]
+
+
+def test_chunking_long_note(db_session):
+    user = _create_user(db_session)
+    long_text = ("This is a long thoughtful paragraph about software resilience and calm habits. " * 45).strip()
+    assert len(long_text) > 2500
+    note = create_note_raw(db_session, user, long_text)
+    assert len(note.chunks) >= 2
+
+
+def test_hybrid_retrieval_fuzzy_misspelled_and_time_filter_and_empty(db_session):
+    user = _create_user(db_session, tz="Asia/Kolkata")
+    gem = FakeGeminiProvider(fail=False)
+
+    # Empty memory behavior
+    empty_res = answer_recall_query(db_session, user, "anything there?", provider=gem)
+    assert empty_res["status"] == "not_found"
+    assert "couldn't find this in your memory" in empty_res["message"].lower()
+
+    # Seed note with quote & timestamp on a Tuesday in October 2026
+    oct_tuesday = datetime(2026, 10, 20, 4, 0, tzinfo=timezone.utc)
+    n1 = create_note_raw(
+        db_session,
+        user,
+        "From James Clear's Atomic Habits: You do not rise to the level of your goals. You fall to the level of your systems.",
+        created_at=oct_tuesday,
+    )
+    enrich_note(db_session, n1.id, provider=gem)
+
+    n2 = create_note_raw(
+        db_session,
+        user,
+        "Morning tea thoughts in November about reading slowly.",
+        created_at=datetime(2026, 11, 15, 4, 0, tzinfo=timezone.utc),
+    )
+    enrich_note(db_session, n2.id, provider=gem)
+
+    # Misspelled / half-remembered quote query
+    fuzzy_res = answer_recall_query(
+        db_session,
+        user,
+        "rize to the levl of your gools systms",
+        allow_general_knowledge=False,
+        provider=gem,
+    )
+    assert fuzzy_res["status"] == "matched"
+    assert any(m["note_id"] == str(n1.id) for m in fuzzy_res["matches"])
+    assert fuzzy_res["general_knowledge"] is None
+
+    # Allow general knowledge toggle ON adds clearly labelled note
+    gk_res = answer_recall_query(
+        db_session,
+        user,
+        "rize to the levl of your gools systms",
+        allow_general_knowledge=True,
+        provider=gem,
+    )
+    assert gk_res["general_knowledge"]["label"] == "Not from your memory"
+
+    # Time-aware query parsing in user's timezone
+    tw_oct = parse_time_filter("what did I save in October", "Asia/Kolkata", now_utc=datetime(2026, 12, 1, 5, 0, tzinfo=timezone.utc))
+    assert tw_oct is not None
+    oct_res = answer_recall_query(db_session, user, "systems in October", provider=gem)
+    assert oct_res["status"] == "matched"
+    assert all(m["note_id"] != str(n2.id) for m in oct_res["matches"])
+
+
+def test_edit_revision_restore_concurrency_and_trash_purge_guard(db_session, tmp_path: Path, test_db_url: str):
+    user = _create_user(db_session)
+    gem = FakeGeminiProvider(fail=False)
+
+    n = create_note_raw(db_session, user, "Initial text citing James Clear in Atomic Habits.")
+    enrich_note(db_session, n.id, provider=gem)
+    orig_created_at = n.created_at
+
+    # Concurrency conflict on stale expected_version
+    with pytest.raises(NoteServiceError) as exc_info:
+        edit_note_text(db_session, user, n.id, raw_text="Conflict edit", expected_version=99)
+    assert exc_info.value.status_code == 409
+
+    # Valid edit increments version, sets updated_at, keeps created_at, cleans up orphan entities!
+    n_v2 = edit_note_text(db_session, user, n.id, raw_text="Completely different text with no author.", expected_version=n.version)
+    assert n_v2.created_at == orig_created_at
+    assert n_v2.updated_at is not None
+    assert n_v2.version == 2
+    enrich_note(db_session, n_v2.id, provider=gem)
+    assert db_session.execute(select(Entity).where(Entity.user_id == user.id, Entity.entity_type == "author")).scalar_one_or_none() is None
+
+    # Revision history & restore
+    revs = list_note_revisions(db_session, user.id, n.id)
+    assert len(revs) == 2
+    v1_rev = [r for r in revs if r.version == 1][0]
+    restored = restore_note_revision(db_session, user, n.id, v1_rev.id, expected_version=n_v2.version)
+    assert restored.raw_text == "Initial text citing James Clear in Atomic Habits."
+    assert restored.version == 3
+
+    # Soft delete -> restore -> permanent delete guard
+    soft_delete_note(db_session, user, restored.id)
+    assert db_session.execute(select(Note).where(Note.id == restored.id)).scalar_one().deleted_at is not None
+    restore_trashed_note(db_session, user, restored.id)
+    assert db_session.execute(select(Note).where(Note.id == restored.id)).scalar_one().deleted_at is None
+
+    # Cannot permanently delete without trashing first
+    with pytest.raises(NoteServiceError, match="moved to Trash"):
+        permanent_delete_note(db_session, user, restored.id, confirm=True)
+
+    # Purge 30-day trash guard: refuses without recent verified backup!
+    soft_delete_note(db_session, user, restored.id)
+    restored.deleted_at = datetime.now(timezone.utc) - timedelta(days=35)
+    db_session.commit()
+
+    no_bk_cfg = Settings(
+        database_url=test_db_url,
+        app_env="test",
+        dev_otp_console=False,
+        backup_dir=str(tmp_path / "empty_backups"),
+        backup_passphrase="test-passphrase-qa1226-only-for-tests",
+        backup_confirm_passphrase_saved=True,
+    )
+    purge_blocked = purge_expired_trash(db_session, settings=no_bk_cfg)
+    assert purge_blocked["purged"] == 0
+    assert purge_blocked["skipped_reason"] is not None
+
+    # With a verified backup present, >30-day trashed note IS purged
+    create_and_verify_backup(tier="manual", settings=no_bk_cfg, database_url=test_db_url, prune=False)
+    purge_ok = purge_expired_trash(db_session, settings=no_bk_cfg)
+    assert purge_ok["purged"] == 1
+
+
+def test_daily_digest_idempotency_catchup_timezone_and_unsubscribe(db_session, recording_mailer, tmp_path: Path, test_db_url: str):
+    # User in Asia/Kolkata (+05:30) and user in America/New_York (-05:00)
+    u_ist = _create_user(db_session, email="ist@qa1226.test", tz="Asia/Kolkata")
+    u_ny = _create_user(db_session, email="ny@qa1226.test", tz="America/New_York")
+
+    # Give IST user 3 notes so they get full digest; NY user gets starter (<3 notes)
+    for i in range(3):
+        create_note_raw(db_session, u_ist, f"IST note #{i + 1}: steady systems compound quietly.")
+    create_note_raw(db_session, u_ny, "NY note #1: early thought.")
+
+    cfg = Settings(
+        database_url=test_db_url,
+        app_env="test",
+        dev_otp_console=False,
+        backup_dir=str(tmp_path / "backups"),
+        backup_passphrase="test-passphrase",
+        cron_secret="cron-test-secret",
+        app_base_url="http://localhost:8000",
+    )
+    gem = FakeGeminiProvider(fail=False)
+
+    # 01:00 UTC = 06:30 AM IST (+05:30 -> in 06:00-12:00 window!) and 20:00 prev day NY (outside window!)
+    t_0630_ist = datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc)
+    res1 = run_digest_tick(db_session, now_utc=t_0630_ist, provider=gem, settings=cfg)
+    assert res1["sent"] == 1
+    assert len(recording_mailer.sent) == 1
+    assert recording_mailer.sent[0].to_email == "ist@qa1226.test"
+    assert "List-Unsubscribe" in recording_mailer.sent[0].headers
+    assert "FROM YOUR MEMORY" in recording_mailer.sent[0].text_body
+
+    # Running again at 09:45 IST (04:15 UTC) MUST be idempotent for IST (no second send!), still outside NY
+    t_0945_ist = datetime(2026, 12, 1, 4, 15, tzinfo=timezone.utc)
+    res2 = run_digest_tick(db_session, now_utc=t_0945_ist, provider=gem, settings=cfg)
+    assert res2["sent"] == 0
+    assert len(recording_mailer.sent) == 1
+
+    # At 15:00 UTC = 10:00 AM NY (catch-up window 06:00-12:00!) & 20:30 IST -> NY gets starter digest!
+    t_1000_ny = datetime(2026, 12, 1, 15, 0, tzinfo=timezone.utc)
+    res3 = run_digest_tick(db_session, now_utc=t_1000_ny, provider=gem, settings=cfg)
+    assert res3["sent"] == 1
+    assert recording_mailer.sent[-1].to_email == "ny@qa1226.test"
+    assert "Your memory is just starting" in recording_mailer.sent[-1].text_body
+
+    # Unsubscribe / resubscribe without login + /internal/cron/tick auth
+    app = create_app()
+    token = sign_unsubscribe_token(str(u_ist.id), cfg)
+    with TestClient(app) as client:
+        # Note: use app's settings or override; check unsubscribe route works with current settings
+        from app.config import get_settings
+
+        real_token = sign_unsubscribe_token(str(u_ist.id), get_settings())
+        unsub = client.get(f"/api/digest/unsubscribe?token={real_token}")
+        assert unsub.status_code == 200
+        assert "unsubscribed" in unsub.text.lower()
+        db_session.expire_all()
+        assert db_session.execute(select(User).where(User.id == u_ist.id)).scalar_one().digest_unsubscribed is True
+
+        resub = client.post(f"/api/digest/resubscribe?token={real_token}")
+        assert resub.status_code == 200
+        db_session.expire_all()
+        assert db_session.execute(select(User).where(User.id == u_ist.id)).scalar_one().digest_unsubscribed is False
+
+        assert client.post("/internal/cron/tick", headers={"X-Cron-Secret": "wrong"}).status_code == 403
+        assert client.post("/internal/cron/tick", headers={"X-Cron-Secret": get_settings().cron_secret}).status_code == 200

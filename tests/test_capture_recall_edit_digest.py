@@ -390,8 +390,9 @@ def test_daily_digest_idempotency_catchup_timezone_and_unsubscribe(db_session, r
 
 def test_gemini_model_fallback_on_404_and_503(monkeypatch):
     from types import SimpleNamespace
-    from app.services.gemini_client import GoogleGenAIProvider
+    from app.services.gemini_client import GoogleGenAIProvider, reset_gemini_model_health
 
+    reset_gemini_model_health()
     calls: list[str] = []
 
     class FakeModels:
@@ -412,3 +413,62 @@ def test_gemini_model_fallback_on_404_and_503(monkeypatch):
     assert res.title == "Recovered"
     assert calls[0] == "gemini-2.0-flash"
     assert "gemini-3.6-flash" in calls
+
+
+def test_gemini_model_fallback_on_504_timeout_and_hedging(monkeypatch):
+    import time
+    from types import SimpleNamespace
+    from app.services.gemini_client import GoogleGenAIProvider, reset_gemini_model_health
+
+    reset_gemini_model_health()
+    calls: list[str] = []
+
+    # 1. Verify 504 DEADLINE_EXCEEDED and timeout errors fall back cleanly
+    class Fake504Models:
+        def generate_content(self, model, contents, config):
+            calls.append(model)
+            if model == "gemini-3.5-flash":
+                raise RuntimeError("504 DEADLINE_EXCEEDED: Deadline expired before operation could complete.")
+            if model == "gemini-3.6-flash":
+                raise RuntimeError("The read operation timed out")
+            return SimpleNamespace(
+                parsed=NoteExtractionSchema(title="Recovered 504", summary="Handled 504 deadline.", note_type="thought"),
+                text="{}",
+            )
+
+    provider = GoogleGenAIProvider(Settings(gemini_api_key="dummy-key-504", gemini_chat_model="gemini-3.5-flash"))
+    monkeypatch.setattr(provider, "_get_client", lambda: SimpleNamespace(models=Fake504Models()))
+    res = provider.extract_note_metadata("Quick thought")
+    assert res.title == "Recovered 504"
+    assert calls[:3] == ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
+
+    # Subsequent call automatically skips cooled-down failing models and succeeds in 1 hop
+    calls.clear()
+    res2 = provider.extract_note_metadata("Second quick thought")
+    assert res2.title == "Recovered 504"
+    assert calls == ["gemini-3.5-flash-lite"]
+
+    # 2. Verify hedged race outpaces a stalled primary model
+    reset_gemini_model_health()
+    hedge_calls: list[str] = []
+
+    class FakeSlowPrimaryModels:
+        def generate_content(self, model, contents, config):
+            hedge_calls.append(model)
+            if model == "gemini-3.5-flash":
+                time.sleep(0.5)
+                raise RuntimeError("504 DEADLINE_EXCEEDED")
+            return SimpleNamespace(
+                parsed=NoteExtractionSchema(title="Hedge Won", summary="Fast lite backup won.", note_type="thought"),
+                text="{}",
+            )
+
+    monkeypatch.setattr("app.services.gemini_client._HEDGE_DELAY_SECONDS", 0.05)
+    hedge_provider = GoogleGenAIProvider(Settings(gemini_api_key="dummy-key-hedge", gemini_chat_model="gemini-3.5-flash"))
+    monkeypatch.setattr(hedge_provider, "_get_client", lambda: SimpleNamespace(models=FakeSlowPrimaryModels()))
+    t0 = time.monotonic()
+    res3 = hedge_provider.extract_note_metadata("Stalled primary test")
+    elapsed = time.monotonic() - t0
+    assert res3.title == "Hedge Won"
+    assert elapsed < 0.4
+    assert "gemini-3.5-flash-lite" in hedge_calls

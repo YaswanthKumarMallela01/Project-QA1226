@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+import hashlib
 import logging
 import math
+import threading
+import time
 from abc import ABC, abstractmethod
 from typing import Literal
 
@@ -20,8 +24,22 @@ FALLBACK_CHAT_MODELS = (
     "gemini-3.5-flash",
     "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.7-flash",
     "gemini-3.8-flash",
 )
+
+_MODEL_COOLDOWN_SECONDS = 90.0
+_HEDGE_DELAY_SECONDS = 2.0
+_HEALTH_LOCK = threading.Lock()
+_COOLDOWN_UNTIL: dict[tuple[tuple[str, str], str], float] = {}
+_FASTEST_HEALTHY_MODEL: dict[tuple[str, str], str] = {}
+
+
+def reset_gemini_model_health() -> None:
+    with _HEALTH_LOCK:
+        _COOLDOWN_UNTIL.clear()
+        _FASTEST_HEALTHY_MODEL.clear()
 
 
 class NoteExtractionSchema(BaseModel):
@@ -102,9 +120,18 @@ def _is_retryable_model_error(exc: Exception) -> bool:
         needle in msg
         for needle in (
             "503",
+            "504",
+            "500",
+            "429",
             "unavailable",
             "high demand",
             "overloaded",
+            "deadline_exceeded",
+            "deadline expired",
+            "timed out",
+            "timeout",
+            "internal",
+            "resource_exhausted",
             "404",
             "not_found",
             "no longer available",
@@ -148,6 +175,7 @@ class GoogleGenAIProvider(GeminiProvider):
     def __init__(self, settings: Settings):
         self.settings = settings
         self._client: genai.Client | None = None
+        self._key_scope = hashlib.sha256(settings.gemini_api_key.strip().encode("utf-8")).hexdigest()[:12]
 
     def _get_client(self) -> genai.Client:
         if not self.settings.gemini_api_key.strip():
@@ -155,73 +183,168 @@ class GoogleGenAIProvider(GeminiProvider):
         if self._client is None:
             self._client = genai.Client(
                 api_key=self.settings.gemini_api_key.strip(),
-                http_options=types.HttpOptions(timeout=15000),
+                # 10s is the minimum server-accepted deadline on Gemini API and prevents multi-minute stalls
+                http_options=types.HttpOptions(timeout=10000),
             )
         return self._client
 
-    def _generate_with_fallback(self, contents: str, config: types.GenerateContentConfig):
-        client = self._get_client()
-        candidates = [self.settings.gemini_chat_model] + [
+    def _ordered_candidates(self) -> list[str]:
+        base = [self.settings.gemini_chat_model] + [
             m for m in FALLBACK_CHAT_MODELS if m != self.settings.gemini_chat_model
         ]
-        last_exc: Exception | None = None
-        for idx, model_name in enumerate(candidates):
-            # Disable deep thinking on Flash models that support thinking_budget=0 for ~1s capture latency
-            call_cfg = config.model_copy()
-            if "lite" not in model_name:
-                call_cfg.thinking_config = types.ThinkingConfig(thinking_budget=0)
-            try:
+        now = time.monotonic()
+        scope = (self._key_scope, self.settings.gemini_chat_model)
+        with _HEALTH_LOCK:
+            active = [m for m in base if _COOLDOWN_UNTIL.get((scope, m), 0.0) <= now]
+            cooled = [m for m in base if _COOLDOWN_UNTIL.get((scope, m), 0.0) > now]
+            fastest = _FASTEST_HEALTHY_MODEL.get(scope)
+            if fastest and fastest in active and self.settings.gemini_chat_model not in active:
+                active = [fastest] + [m for m in active if m != fastest]
+        return active + cooled
+
+    def _mark_model_unhealthy(self, model_name: str, reason: str) -> None:
+        scope = (self._key_scope, self.settings.gemini_chat_model)
+        with _HEALTH_LOCK:
+            _COOLDOWN_UNTIL[(scope, model_name)] = time.monotonic() + _MODEL_COOLDOWN_SECONDS
+            if _FASTEST_HEALTHY_MODEL.get(scope) == model_name:
+                _FASTEST_HEALTHY_MODEL.pop(scope, None)
+        logger.warning(
+            "Gemini model %s placed on %.0fs cooldown (%s)",
+            model_name,
+            _MODEL_COOLDOWN_SECONDS,
+            reason[:120],
+        )
+
+    def _mark_model_healthy(self, model_name: str) -> None:
+        scope = (self._key_scope, self.settings.gemini_chat_model)
+        with _HEALTH_LOCK:
+            _COOLDOWN_UNTIL.pop((scope, model_name), None)
+            _FASTEST_HEALTHY_MODEL[scope] = model_name
+
+    @staticmethod
+    def _call_single_model(
+        client: genai.Client,
+        model_name: str,
+        contents: str,
+        config: types.GenerateContentConfig,
+    ):
+        call_cfg = config.model_copy()
+        if "lite" not in model_name.lower():
+            call_cfg.thinking_config = types.ThinkingConfig(thinking_budget=0)
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=call_cfg,
+            )
+        except Exception as exc:
+            if "invalid argument" in str(exc).lower() and call_cfg.thinking_config is not None:
+                no_think_cfg = config.model_copy()
+                no_think_cfg.thinking_config = None
                 return client.models.generate_content(
                     model=model_name,
                     contents=contents,
-                    config=call_cfg,
+                    config=no_think_cfg,
                 )
-            except Exception as exc:
-                last_exc = exc
-                # Retry without thinking_config if a model rejects thinking_budget=0
-                if "invalid argument" in str(exc).lower() and call_cfg.thinking_config is not None:
-                    try:
-                        no_think_cfg = config.model_copy()
-                        no_think_cfg.thinking_config = None
-                        return client.models.generate_content(
-                            model=model_name,
-                            contents=contents,
-                            config=no_think_cfg,
-                        )
-                    except Exception as inner_exc:
-                        last_exc = inner_exc
-                if _is_retryable_model_error(last_exc) and idx < len(candidates) - 1:
-                    logger.warning(
-                        "Gemini model %s unavailable (%s); falling back to %s",
-                        model_name,
-                        str(last_exc)[:120],
-                        candidates[idx + 1],
-                    )
+            raise
+
+    @staticmethod
+    def _pop_next_candidate(remaining: list[str], *, prefer_lite: bool) -> str | None:
+        if not remaining:
+            return None
+        if prefer_lite:
+            for idx, name in enumerate(remaining):
+                if "lite" in name.lower():
+                    return remaining.pop(idx)
+        return remaining.pop(0)
+
+    def _generate_with_fallback(self, contents: str, config: types.GenerateContentConfig):
+        client = self._get_client()
+        candidates = self._ordered_candidates()
+        if not candidates:
+            raise RuntimeError("No Gemini chat model candidates configured.")
+
+        last_exc: Exception | None = None
+        remaining = list(candidates)
+        primary = remaining.pop(0)
+
+        ex = ThreadPoolExecutor(max_workers=len(candidates), thread_name_prefix="gemini-hedge")
+        in_flight: dict[Future, str] = {}
+        try:
+            in_flight[ex.submit(self._call_single_model, client, primary, contents, config)] = primary
+
+            while in_flight:
+                # If a primary model stalls past 2s (e.g., heading toward a 504 spike), hedge with a fast backup
+                hedge_wait = _HEDGE_DELAY_SECONDS if remaining else None
+                done, _ = wait(
+                    list(in_flight.keys()),
+                    timeout=hedge_wait,
+                    return_when=FIRST_COMPLETED,
+                )
+
+                if not done:
+                    next_hedge = self._pop_next_candidate(remaining, prefer_lite=True)
+                    if next_hedge:
+                        logger.info("Hedged Gemini request onto %s after %.1fs stall", next_hedge, _HEDGE_DELAY_SECONDS)
+                        in_flight[ex.submit(self._call_single_model, client, next_hedge, contents, config)] = next_hedge
                     continue
-                raise
-        if last_exc is not None:
-            raise last_exc
-        raise RuntimeError("No Gemini chat model candidates configured.")
+
+                retryable_failure = False
+                for fut in done:
+                    model_name = in_flight.pop(fut)
+                    try:
+                        result = fut.result()
+                    except Exception as exc:
+                        last_exc = exc
+                        if _is_retryable_model_error(exc):
+                            self._mark_model_unhealthy(model_name, str(exc))
+                            retryable_failure = True
+                            continue
+                        raise
+
+                    # Demote any slower still-pending siblings so future calls stay fast
+                    for slow_model in list(in_flight.values()):
+                        if slow_model != model_name:
+                            self._mark_model_unhealthy(slow_model, f"outpaced by {model_name}")
+                    self._mark_model_healthy(model_name)
+                    return result
+
+                if retryable_failure and remaining:
+                    next_model = self._pop_next_candidate(remaining, prefer_lite=bool(in_flight))
+                    if next_model:
+                        in_flight[ex.submit(self._call_single_model, client, next_model, contents, config)] = next_model
+
+            if last_exc is not None:
+                raise last_exc
+            raise RuntimeError("No Gemini chat model candidates succeeded.")
+        finally:
+            # Never wait on slow hung requests once a winner or terminal failure is known
+            ex.shutdown(wait=False, cancel_futures=True)
 
     def embed_text(self, text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> tuple[list[float], str, int]:
         client = self._get_client()
         model = self.settings.gemini_embed_model
         dim = self.settings.gemini_embed_dim
-        try:
-            result = client.models.embed_content(
-                model=model,
-                contents=text,
-                config=types.EmbedContentConfig(
-                    output_dimensionality=dim,
-                    task_type=task_type,
-                ),
-            )
-            vec = normalize_embedding(list(result.embeddings[0].values))
-            return vec, model, len(vec)
-        except GeminiUnavailableError:
-            raise
-        except Exception as exc:
-            raise GeminiUnavailableError(f"Gemini embedding call failed: {exc}") from exc
+        for attempt in range(2):
+            try:
+                result = client.models.embed_content(
+                    model=model,
+                    contents=text,
+                    config=types.EmbedContentConfig(
+                        output_dimensionality=dim,
+                        task_type=task_type,
+                    ),
+                )
+                vec = normalize_embedding(list(result.embeddings[0].values))
+                return vec, model, len(vec)
+            except GeminiUnavailableError:
+                raise
+            except Exception as exc:
+                if attempt == 0 and _is_retryable_model_error(exc):
+                    logger.warning("Retrying Gemini embedding call after transient error: %s", str(exc)[:120])
+                    continue
+                raise GeminiUnavailableError(f"Gemini embedding call failed: {exc}") from exc
+        raise GeminiUnavailableError("Gemini embedding call failed.")
 
     def extract_note_metadata(self, raw_text: str) -> NoteExtractionSchema:
         system_prompt = (

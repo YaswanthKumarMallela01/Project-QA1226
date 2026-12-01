@@ -899,7 +899,11 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#A6E3E9]/60">
               <span className="inline-flex items-center gap-2 text-sm font-extrabold text-[#0F3D40]">
                 <Sparkles className={`h-4 w-4 text-[#FF2E63] ${processing ? 'animate-spin' : ''}`} />
-                {processing ? 'RAG pipeline running live...' : 'RAG pipeline complete'}
+                {processing
+                  ? 'RAG pipeline running live...'
+                  : stageStates.Stored?.status === 'pending'
+                    ? 'RAG pipeline paused (retry queued)'
+                    : 'RAG pipeline complete'}
               </span>
               <span
                 className={`rounded-full px-3 py-0.5 text-xs font-extrabold tabular-nums ${

@@ -169,16 +169,16 @@ export function NoteEditorModal({
       role="dialog"
       aria-modal="true"
       aria-label="Edit memory"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F3D40]/45 dark:bg-black/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F3D40]/45 dark:bg-black/80 p-4 backdrop-blur-xs"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-[#E3FDFD] dark:bg-[#0C262B] shadow-2xl text-[#0F3D40] dark:text-[#E3FDFD]">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 bg-[#E3FDFD] dark:bg-[#0A0A0D] shadow-2xl text-[#0F3D40] dark:text-zinc-100">
         <div className="h-1.5 w-full bg-gradient-to-r from-[#71C9CE] via-[#FF2E63] to-[#71C9CE]" />
         <div className="p-6">
-          <div className="flex items-center justify-between gap-3 border-b border-[#A6E3E9] dark:border-[#1D4F56] pb-3.5">
+          <div className="flex items-center justify-between gap-3 border-b border-[#A6E3E9] dark:border-zinc-800 pb-3.5">
             <div>
               <h2 className="text-lg font-extrabold tracking-tight">Edit Memory</h2>
               {note && (
-                <p className="text-xs text-[#0F3D40]/70 dark:text-[#A6E3E9]/70 font-medium mt-0.5">
+                <p className="text-xs text-[#0F3D40]/70 dark:text-zinc-400 font-medium mt-0.5">
                   Version {note.version} · Saved {new Date(note.created_at).toLocaleString()}
                   {note.updated_at ? ` · Edited ${new Date(note.updated_at).toLocaleString()}` : ''}
                 </p>
@@ -187,18 +187,18 @@ export function NoteEditorModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3.5 py-1.5 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
+              className="rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#141418] px-3.5 py-1.5 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
             >
               Close
             </button>
           </div>
 
-          <div className="mt-4 inline-flex rounded-2xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-[#CBF1F5]/75 dark:bg-[#081F23] p-1 text-xs font-bold">
+          <div className="mt-4 inline-flex rounded-2xl border border-[#A6E3E9] dark:border-zinc-800 bg-[#CBF1F5]/75 dark:bg-[#111115] p-1 text-xs font-bold">
             <button
               type="button"
               onClick={() => setTab('text')}
               className={`rounded-xl px-4 py-1.5 transition ${
-                tab === 'text' ? 'bg-white dark:bg-[#143D44] text-[#0F3D40] dark:text-[#E3FDFD] shadow-2xs ring-1 ring-[#FF2E63]/35' : 'text-[#0F3D40]/75 dark:text-[#A6E3E9]/75 hover:text-[#0F3D40] dark:hover:text-[#E3FDFD]'
+                tab === 'text' ? 'bg-white dark:bg-[#1C1C22] text-[#0F3D40] dark:text-white shadow-2xs ring-1 ring-[#FF2E63]/35' : 'text-[#0F3D40]/75 dark:text-zinc-400 hover:text-[#0F3D40] dark:hover:text-zinc-100'
               }`}
             >
               Edit text
@@ -207,7 +207,7 @@ export function NoteEditorModal({
               type="button"
               onClick={() => setTab('details')}
               className={`rounded-xl px-4 py-1.5 transition ${
-                tab === 'details' ? 'bg-white dark:bg-[#143D44] text-[#0F3D40] dark:text-[#E3FDFD] shadow-2xs ring-1 ring-[#FF2E63]/35' : 'text-[#0F3D40]/75 dark:text-[#A6E3E9]/75 hover:text-[#0F3D40] dark:hover:text-[#E3FDFD]'
+                tab === 'details' ? 'bg-white dark:bg-[#1C1C22] text-[#0F3D40] dark:text-white shadow-2xs ring-1 ring-[#FF2E63]/35' : 'text-[#0F3D40]/75 dark:text-zinc-400 hover:text-[#0F3D40] dark:hover:text-zinc-100'
               }`}
             >
               Edit details
@@ -216,7 +216,7 @@ export function NoteEditorModal({
               type="button"
               onClick={() => setTab('history')}
               className={`rounded-xl px-4 py-1.5 transition ${
-                tab === 'history' ? 'bg-white dark:bg-[#143D44] text-[#0F3D40] dark:text-[#E3FDFD] shadow-2xs ring-1 ring-[#FF2E63]/35' : 'text-[#0F3D40]/75 dark:text-[#A6E3E9]/75 hover:text-[#0F3D40] dark:hover:text-[#E3FDFD]'
+                tab === 'history' ? 'bg-white dark:bg-[#1C1C22] text-[#0F3D40] dark:text-white shadow-2xs ring-1 ring-[#FF2E63]/35' : 'text-[#0F3D40]/75 dark:text-zinc-400 hover:text-[#0F3D40] dark:hover:text-zinc-100'
               }`}
             >
               History ({revisions.length})
@@ -224,12 +224,12 @@ export function NoteEditorModal({
           </div>
 
           {error && (
-            <div role="alert" className="mt-4 rounded-xl border border-[#FF2E63]/40 bg-white dark:bg-[#081F23] p-3 text-sm font-semibold text-[#FF2E63]">
+            <div role="alert" className="mt-4 rounded-xl border border-[#FF2E63]/40 bg-white dark:bg-[#160B10] p-3 text-sm font-semibold text-[#FF2E63]">
               {error}
             </div>
           )}
           {message && (
-            <div className="mt-4 rounded-xl border border-[#71C9CE] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] p-3 text-sm font-semibold text-[#0F3D40] dark:text-[#E3FDFD]">
+            <div className="mt-4 rounded-xl border border-[#71C9CE] dark:border-zinc-800 bg-white dark:bg-[#111115] p-3 text-sm font-semibold text-[#0F3D40] dark:text-zinc-100">
               {message}
             </div>
           )}
@@ -245,7 +245,7 @@ export function NoteEditorModal({
                 required
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
-                className="w-full rounded-2xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] p-4 text-sm leading-relaxed text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                className="w-full rounded-2xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] p-4 text-sm leading-relaxed text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
               />
               <div className="flex justify-end">
                 <button
@@ -288,7 +288,7 @@ export function NoteEditorModal({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Select existing or type new title"
-                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -296,7 +296,7 @@ export function NoteEditorModal({
                   <select
                     value={noteType}
                     onChange={(e) => setNoteType(e.target.value)}
-                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                   >
                     <option value="thought">thought</option>
                     <option value="quote">quote</option>
@@ -313,7 +313,7 @@ export function NoteEditorModal({
                     value={author}
                     onChange={(e) => setAuthor(e.target.value)}
                     placeholder="Pick registered author or type new"
-                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                   />
                   {facets.authors.length > 0 && (
                     <select
@@ -322,7 +322,7 @@ export function NoteEditorModal({
                       onChange={(e) => {
                         if (e.target.value) setAuthor(e.target.value);
                       }}
-                      className="mt-1.5 h-8 w-full rounded-lg border border-[#A6E3E9] dark:border-[#1D4F56] bg-[#CBF1F5]/70 dark:bg-[#143D44] px-2.5 text-xs font-medium text-[#0F3D40] dark:text-[#E3FDFD]"
+                      className="mt-1.5 h-8 w-full rounded-lg border border-[#A6E3E9] dark:border-zinc-800 bg-[#CBF1F5]/70 dark:bg-[#141418] px-2.5 text-xs font-medium text-[#0F3D40] dark:text-zinc-200"
                     >
                       <option value="">Quick-select registered author...</option>
                       {facets.authors.map((a) => (
@@ -340,7 +340,7 @@ export function NoteEditorModal({
                     value={sourceTitle}
                     onChange={(e) => setSourceTitle(e.target.value)}
                     placeholder="Pick registered source or type new"
-                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                   />
                   {facets.sources.length > 0 && (
                     <select
@@ -349,7 +349,7 @@ export function NoteEditorModal({
                       onChange={(e) => {
                         if (e.target.value) setSourceTitle(e.target.value);
                       }}
-                      className="mt-1.5 h-8 w-full rounded-lg border border-[#A6E3E9] dark:border-[#1D4F56] bg-[#CBF1F5]/70 dark:bg-[#143D44] px-2.5 text-xs font-medium text-[#0F3D40] dark:text-[#E3FDFD]"
+                      className="mt-1.5 h-8 w-full rounded-lg border border-[#A6E3E9] dark:border-zinc-800 bg-[#CBF1F5]/70 dark:bg-[#141418] px-2.5 text-xs font-medium text-[#0F3D40] dark:text-zinc-200"
                     >
                       <option value="">Quick-select registered source...</option>
                       {facets.sources.map((s) => (
@@ -367,7 +367,7 @@ export function NoteEditorModal({
                     value={sourceType}
                     onChange={(e) => setSourceType(e.target.value)}
                     placeholder="book, podcast, video, article"
-                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -375,7 +375,7 @@ export function NoteEditorModal({
                   <select
                     value={importance}
                     onChange={(e) => setImportance(e.target.value)}
-                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                    className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                   >
                     {[1, 2, 3, 4, 5].map((n) => (
                       <option key={n} value={n}>
@@ -391,7 +391,7 @@ export function NoteEditorModal({
                   rows={2}
                   value={summary}
                   onChange={(e) => setSummary(e.target.value)}
-                  className="w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 py-2 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                  className="w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 py-2 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                 />
               </div>
               <div>
@@ -399,7 +399,7 @@ export function NoteEditorModal({
                 <input
                   value={topicsText}
                   onChange={(e) => setTopicsText(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                  className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
                 />
                 {facets.topics.length > 0 && (
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -408,7 +408,7 @@ export function NoteEditorModal({
                         key={tp}
                         type="button"
                         onClick={() => addTopicChip(tp)}
-                        className="rounded-full border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D40] dark:text-[#E3FDFD] hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
+                        className="rounded-full border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#141418] px-2.5 py-0.5 text-xs font-semibold text-[#0F3D40] dark:text-zinc-200 hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
                       >
                         + {tp}
                       </button>
@@ -440,21 +440,21 @@ export function NoteEditorModal({
               {revisions.map((rev) => (
                 <div
                   key={rev.id}
-                  className="rounded-2xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white/85 dark:bg-[#081F23] p-4 text-sm"
+                  className="rounded-2xl border border-[#A6E3E9] dark:border-zinc-800 bg-white/85 dark:bg-[#111115] p-4 text-sm"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold">
                       Version {rev.version} · {rev.change_reason}
                     </span>
-                    <span className="text-xs text-[#0F3D40]/65 dark:text-[#A6E3E9]/65">
+                    <span className="text-xs text-[#0F3D40]/65 dark:text-zinc-400">
                       {new Date(rev.created_at).toLocaleString()}
                     </span>
                   </div>
-                  <p className="mt-2 whitespace-pre-wrap rounded-xl bg-[#E3FDFD] dark:bg-[#143D44] p-3 text-xs border border-[#A6E3E9]/60 dark:border-[#1D4F56]">
+                  <p className="mt-2 whitespace-pre-wrap rounded-xl bg-[#E3FDFD] dark:bg-black p-3 text-xs border border-[#A6E3E9]/60 dark:border-zinc-800">
                     {rev.raw_text}
                   </p>
                   <div className="mt-2 flex items-center justify-between text-xs">
-                    <span className="font-mono text-[#0F3D40]/65 dark:text-[#A6E3E9]/65">sha256: {rev.raw_checksum.slice(0, 12)}...</span>
+                    <span className="font-mono text-[#0F3D40]/65 dark:text-zinc-400">sha256: {rev.raw_checksum.slice(0, 12)}...</span>
                     <button
                       type="button"
                       disabled={saving}

@@ -692,3 +692,66 @@ def test_ollama_provider_streaming_and_local_ngram_embeddings(monkeypatch):
     monkeypatch.setattr(httpx, "stream", broken_stream)
     with pytest.raises(GeminiUnavailableError, match="Cannot reach local Ollama"):
         provider.extract_note_metadata("Still safely saved.")
+
+
+def test_recall_stream_endpoint_emits_stages_and_persists_history(db_session):
+    import json
+
+    user = _create_user(db_session, email="stream_recall@example.com")
+    n1 = create_note_raw(
+        db_session,
+        user,
+        "From James Clear's Atomic Habits: Systems beat goals over long horizons.",
+    )
+    n1.title = "Systems Beat Goals"
+    n1.manual_overrides = {"title": True}
+    db_session.commit()
+
+    gem = FakeGeminiProvider(fail=False)
+    enrich_note(db_session, n1.id, provider=gem)
+    set_gemini_provider_override(gem)
+
+    app = create_app()
+    try:
+        with TestClient(app) as client:
+            r_login = client.post(
+                "/api/auth/login",
+                json={"email": "stream_recall@example.com", "password": "StrongPass123!"},
+            )
+            assert r_login.status_code == 200
+            csrf = {"X-CSRF-Token": client.cookies["qa1226_csrf"]}
+
+            events: list[dict] = []
+            with client.stream(
+                "POST",
+                "/api/recall/stream",
+                json={"query": "systems beat goals", "scope_label": "All memories"},
+                headers=csrf,
+            ) as resp:
+                assert resp.status_code == 200
+                for raw_line in resp.iter_lines():
+                    line = raw_line if isinstance(raw_line, str) else raw_line.decode("utf-8")
+                    if line.startswith("data: "):
+                        events.append(json.loads(line[6:]))
+
+            stages_seen = {ev.get("stage") for ev in events}
+            assert {
+                "Parsing query",
+                "Embedding query",
+                "Hybrid search",
+                "Synthesizing answer",
+                "Complete",
+            }.issubset(stages_seen)
+
+            done_events = [ev for ev in events if ev.get("stage") == "Complete" and ev.get("status") == "completed"]
+            assert len(done_events) == 1
+            result_payload = done_events[0]["result"]
+            assert result_payload["status"] == "matched"
+            assert any(m["note_id"] == str(n1.id) for m in result_payload["matches"])
+            assert result_payload["history_item"]["query"] == "systems beat goals"
+
+            hist = client.get("/api/recall/history")
+            assert hist.status_code == 200
+            assert len(hist.json()["items"]) == 1
+    finally:
+        set_gemini_provider_override(None)

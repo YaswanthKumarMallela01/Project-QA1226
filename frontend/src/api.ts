@@ -5,6 +5,7 @@ import type {
   Note,
   NoteFacets,
   NoteRevision,
+  PipelineProgressEvent,
   RecallHistoryItem,
   RecallResponse,
   SocialLink,
@@ -269,6 +270,91 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  async recallStream(
+    payload: {
+      query: string;
+      allow_general_knowledge?: boolean;
+      scope_type?: string | null;
+      scope_value?: string | null;
+      scope_note_id?: string | null;
+      scope_label?: string | null;
+    },
+    onEvent: (ev: PipelineProgressEvent) => void,
+  ): Promise<RecallResponse> {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const csrf = getCsrfToken();
+    if (csrf) {
+      headers.set('X-CSRF-Token', csrf);
+    }
+    const resp = await fetch('/api/recall/stream', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      let msg = `Request failed (${resp.status})`;
+      try {
+        const data = await resp.json();
+        if (typeof data.detail === 'string') msg = data.detail;
+      } catch {
+        // keep fallback
+      }
+      throw new ApiError(msg, resp.status);
+    }
+    if (!resp.body) {
+      return api.recall(payload);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResult: RecallResponse | null = null;
+    let streamError: string | null = null;
+
+    const handleFrame = (frame: string) => {
+      const lines = frame.split(/\r?\n/);
+      const dataLines: string[] = [];
+      for (const ln of lines) {
+        if (ln.startsWith('data:')) {
+          dataLines.push(ln.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length === 0) return;
+      try {
+        const ev = JSON.parse(dataLines.join('\n')) as PipelineProgressEvent;
+        onEvent(ev);
+        if (ev.result) finalResult = ev.result;
+        if (ev.error) streamError = ev.error;
+      } catch {
+        // ignore partial keepalive/comment frames
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || '';
+        for (const frame of parts) {
+          handleFrame(frame);
+        }
+      }
+      if (done) break;
+    }
+    if (buffer.trim()) {
+      handleFrame(buffer);
+    }
+    if (streamError) {
+      throw new ApiError(streamError, 500);
+    }
+    if (!finalResult) {
+      throw new ApiError('Recall stream closed without a final result.', 500);
+    }
+    return finalResult;
   },
 
   getRecallHistory(): Promise<{ items: RecallHistoryItem[] }> {

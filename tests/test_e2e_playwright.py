@@ -120,6 +120,9 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
                 "levl of your systms"
             )
             page.get_by_role("button", name="Ask memory").click()
+            page.get_by_test_id("recall-pipeline").wait_for(state="visible", timeout=5000)
+            page.get_by_test_id("recall-pipeline").get_by_text("100%", exact=True).wait_for(state="visible", timeout=10000)
+            page.get_by_test_id("recall-console").wait_for(state="visible", timeout=5000)
             page.locator("blockquote", has_text="You fall to the level of your systems.").first.wait_for(
                 state="visible", timeout=10000
             )
@@ -180,11 +183,14 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page2.get_by_test_id("recall-history").locator("li").first.wait_for(state="visible", timeout=5000)
             assert page2.get_by_test_id("recall-history").locator("li").count() == 1
 
-            # Verify Dark Mode toggle updates <html>.dark and persists across page reload
+            # Verify Dark Mode toggle updates <html>.dark, renders pitch black body bg, and persists across page reload
             page2.get_by_label("Toggle dark mode").click()
             assert "dark" in (page2.locator("html").get_attribute("class") or "")
+            body_bg = page2.evaluate("() => getComputedStyle(document.body).backgroundColor")
+            assert body_bg == "rgb(0, 0, 0)", f"Expected pitch-black body rgb(0, 0, 0), got {body_bg}"
             page2.reload(wait_until="networkidle")
             assert "dark" in (page2.locator("html").get_attribute("class") or "")
+            assert page2.evaluate("() => getComputedStyle(document.body).backgroundColor") == "rgb(0, 0, 0)"
             page2.get_by_label("Toggle dark mode").click()
             assert "dark" not in (page2.locator("html").get_attribute("class") or "")
             page2.close()

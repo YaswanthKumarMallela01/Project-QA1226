@@ -80,28 +80,28 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
     <div className="mx-auto max-w-3xl">
       <form
         onSubmit={handleSave}
-        className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-6 sm:p-8 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] space-y-5"
+        className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-6 sm:p-8 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none space-y-5"
       >
-        <div className="flex items-center gap-4 pb-4 border-b border-[#A6E3E9]/60 dark:border-[#1D4F56]">
+        <div className="flex items-center gap-4 pb-4 border-b border-[#A6E3E9]/60 dark:border-zinc-800">
           <div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF2E63] to-[#ff5480] text-white font-extrabold text-base shadow-sm shadow-[#FF2E63]/30">
             {initials || <UserIcon className="h-5 w-5" />}
           </div>
           <div>
-            <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-[#E3FDFD]">Profile</h1>
-            <p className="text-xs text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
+            <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-zinc-100">Profile</h1>
+            <p className="text-xs text-[#0F3D40]/75 dark:text-zinc-400">
               Your display name is also used automatically whenever you write first-person notes (&ldquo;I / my&rdquo;).
             </p>
           </div>
         </div>
 
         {message && (
-          <div className="flex items-center gap-2 rounded-xl border border-[#FF2E63]/35 bg-[#FF2E63]/5 dark:bg-[#FF2E63]/15 px-4 py-2.5 text-sm font-bold text-[#0F3D40] dark:text-[#E3FDFD]">
+          <div className="flex items-center gap-2 rounded-xl border border-[#FF2E63]/35 bg-[#FF2E63]/5 dark:bg-[#FF2E63]/15 px-4 py-2.5 text-sm font-bold text-[#0F3D40] dark:text-zinc-100">
             <CheckCircle2 className="h-4 w-4 text-[#FF2E63]" />
             <span>{message}</span>
           </div>
         )}
         {error && (
-          <div role="alert" className="rounded-xl border border-[#FF2E63]/40 bg-white dark:bg-[#081F23] px-4 py-2.5 text-sm font-semibold text-[#FF2E63]">
+          <div role="alert" className="rounded-xl border border-[#FF2E63]/40 bg-white dark:bg-[#160B10] px-4 py-2.5 text-sm font-semibold text-[#FF2E63]">
             {error}
           </div>
         )}
@@ -118,7 +118,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Your name"
-              className="h-10 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3.5 text-sm text-[#0F3D40] dark:text-[#E3FDFD] placeholder:text-[#0F3D40]/45 dark:placeholder:text-[#A6E3E9]/45 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+              className="h-10 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3.5 text-sm text-[#0F3D40] dark:text-zinc-100 placeholder:text-[#0F3D40]/45 dark:placeholder:text-zinc-500 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
             />
           </div>
 
@@ -131,7 +131,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
               type="email"
               readOnly
               value={email}
-              className="h-10 w-full rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-[#CBF1F5]/50 dark:bg-[#143D44]/60 px-3.5 text-sm text-[#0F3D40]/70 dark:text-[#A6E3E9]/70 cursor-not-allowed"
+              className="h-10 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-[#CBF1F5]/50 dark:bg-[#111115] px-3.5 text-sm text-[#0F3D40]/70 dark:text-zinc-400 cursor-not-allowed"
             />
           </div>
         </div>
@@ -147,7 +147,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
             value={aboutMe}
             onChange={(e) => setAboutMe(e.target.value)}
             placeholder="A short note about what you're reading, learning, or thinking about..."
-            className="w-full rounded-2xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] p-3.5 text-sm text-[#0F3D40] dark:text-[#E3FDFD] placeholder:text-[#0F3D40]/45 dark:placeholder:text-[#A6E3E9]/45 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+            className="w-full rounded-2xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] p-3.5 text-sm text-[#0F3D40] dark:text-zinc-100 placeholder:text-[#0F3D40]/45 dark:placeholder:text-zinc-500 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
           />
         </div>
 
@@ -157,7 +157,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
             <button
               type="button"
               onClick={addLink}
-              className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
+              className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#141418] px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
             >
               <Plus className="h-3.5 w-3.5" />
               Add link
@@ -170,19 +170,19 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
                 placeholder="Label (e.g. Website)"
                 value={link.label}
                 onChange={(e) => updateLink(idx, 'label', e.target.value)}
-                className="h-9 sm:w-1/3 rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                className="h-9 sm:w-1/3 rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
               />
               <input
                 type="url"
                 placeholder="https://..."
                 value={link.url}
                 onChange={(e) => updateLink(idx, 'url', e.target.value)}
-                className="h-9 flex-1 rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-sm text-[#0F3D40] dark:text-[#E3FDFD] focus:border-[#FF2E63] focus:outline-none"
+                className="h-9 flex-1 rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => removeLink(idx)}
-                className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
+                className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#141418] px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Remove
@@ -191,7 +191,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
           ))}
         </div>
 
-        <div className="flex justify-end pt-2 border-t border-[#A6E3E9]/60 dark:border-[#1D4F56]">
+        <div className="flex justify-end pt-2 border-t border-[#A6E3E9]/60 dark:border-zinc-800">
           <button
             type="submit"
             disabled={saving}

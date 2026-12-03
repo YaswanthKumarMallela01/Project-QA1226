@@ -174,3 +174,47 @@ export interface MapResponse {
     topics: string[];
   };
 }
+
+export type StageStatus = 'waiting' | 'in_progress' | 'completed' | 'failed' | 'pending';
+
+export interface StageItemState {
+  status: StageStatus;
+  detail: string;
+}
+
+export interface ConsoleTraceEntry {
+  offset: string;
+  line: string;
+  level: 'info' | 'ok' | 'warn';
+}
+
+export interface PipelineTelemetry {
+  provider: string;
+  model: string;
+  embedModel: string;
+  tokens: number;
+  tokPerSec: number;
+  elapsedMs: number;
+  phase: string;
+}
+
+export interface PipelineProgressEvent {
+  stage?: string;
+  status?: StageStatus;
+  detail?: string;
+  trace_line?: string;
+  ephemeral_delta?: boolean;
+  provider?: string;
+  model?: string;
+  embed_model?: string;
+  elapsed_ms?: number;
+  total_ms?: number;
+  phase?: string;
+  tokens?: number;
+  tokens_per_sec?: number;
+  stream_text?: string;
+  thinking_tail?: string;
+  note?: Note;
+  result?: RecallResponse;
+  error?: string;
+}

@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import asyncio
+import json
+import time as pytime
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.config import get_settings
+from app.db import get_db, get_session_factory
 from app.deps import get_current_user, require_csrf
 from app.models import Note, User
 from app.services.retrieval import (
@@ -68,19 +74,25 @@ def _derive_scope_fields(
     return scope_mode, scope_label, selected_author, extra_scope_type, extra_scope_value
 
 
-@router.post("")
-def recall_memories(
-    payload: RecallRequest,
-    user: User = Depends(require_csrf),
-    db: Session = Depends(get_db),
-):
-    note_uuid: uuid.UUID | None = None
-    if payload.scope_note_id:
-        try:
-            note_uuid = uuid.UUID(payload.scope_note_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="Invalid scope_note_id.") from exc
+def _parse_note_uuid(raw_id: str | None) -> uuid.UUID | None:
+    if not raw_id:
+        return None
+    try:
+        return uuid.UUID(raw_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid scope_note_id.") from exc
 
+
+def _run_recall_and_save_history(
+    db: Session,
+    user: User,
+    payload: RecallRequest,
+    note_uuid: uuid.UUID | None,
+    *,
+    on_progress=None,
+) -> dict[str, Any]:
+    t0 = pytime.monotonic()
+    cfg = get_settings()
     res = answer_recall_query(
         db,
         user,
@@ -89,6 +101,9 @@ def recall_memories(
         scope_type=payload.scope_type,
         scope_value=payload.scope_value,
         scope_note_id=note_uuid,
+        settings=cfg,
+        on_progress=on_progress,
+        run_t0=t0,
     )
 
     scope_mode, scope_label, selected_author, extra_type, extra_val = _derive_scope_fields(
@@ -107,7 +122,98 @@ def recall_memories(
         allow_general=payload.allow_general_knowledge,
         response_payload=res,
     )
-    return {**res, "history_item": history_item}
+    full_response = {**res, "history_item": history_item}
+    if on_progress is not None:
+        total_ms = int((pytime.monotonic() - t0) * 1000)
+        on_progress(
+            {
+                "stage": "Complete",
+                "status": "completed",
+                "provider": cfg.active_ai_provider,
+                "model": cfg.active_chat_model,
+                "elapsed_ms": total_ms,
+                "total_ms": total_ms,
+                "detail": f"Recall complete in {round(total_ms / 1000, 1)}s; saved to account history.",
+                "trace_line": f"[postgres] Saved RecallHistory & resolved human titles in {round(total_ms / 1000, 2)}s",
+                "result": full_response,
+            }
+        )
+    return full_response
+
+
+@router.post("")
+def recall_memories(
+    payload: RecallRequest,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    note_uuid = _parse_note_uuid(payload.scope_note_id)
+    return _run_recall_and_save_history(db, user, payload, note_uuid)
+
+
+@router.post("/stream")
+async def recall_memories_stream(
+    payload: RecallRequest,
+    user: User = Depends(require_csrf),
+):
+    note_uuid = _parse_note_uuid(payload.scope_note_id)
+    user_id = user.id
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+    def push_event(ev: dict[str, Any]) -> None:
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, ev)
+        except RuntimeError:
+            pass
+
+    def worker() -> None:
+        factory = get_session_factory()
+        worker_db = factory()
+        try:
+            worker_user = worker_db.execute(select(User).where(User.id == user_id)).scalar_one()
+            _run_recall_and_save_history(
+                worker_db,
+                worker_user,
+                payload,
+                note_uuid,
+                on_progress=push_event,
+            )
+        except Exception as exc:
+            push_event(
+                {
+                    "stage": "Complete",
+                    "status": "failed",
+                    "detail": f"Recall failed: {str(exc)[:180]}",
+                    "trace_line": f"[error] {str(exc)[:180]}",
+                    "error": str(exc)[:180],
+                }
+            )
+        finally:
+            worker_db.close()
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, None)
+            except RuntimeError:
+                pass
+
+    loop.run_in_executor(None, worker)
+
+    async def event_stream():
+        while True:
+            try:
+                ev = await asyncio.wait_for(queue.get(), timeout=15.0)
+            except asyncio.TimeoutError:
+                yield ": keepalive\n\n"
+                continue
+            if ev is None:
+                break
+            yield f"event: progress\ndata: {json.dumps(ev)}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/history")

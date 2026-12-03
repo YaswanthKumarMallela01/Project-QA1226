@@ -128,11 +128,11 @@ export function MapPage() {
       if (node.kind === 'source') {
         ctx.fillStyle = '#71C9CE';
       } else if (node.kind === 'author') {
-        ctx.fillStyle = isDark ? '#32828A' : '#A6E3E9';
+        ctx.fillStyle = isDark ? '#3F3F46' : '#A6E3E9';
       } else if (node.kind === 'cluster') {
-        ctx.fillStyle = isDark ? '#143D44' : '#FFFFFF';
+        ctx.fillStyle = isDark ? '#18181B' : '#FFFFFF';
       } else {
-        ctx.fillStyle = node.is_pinned ? '#FF2E63' : isDark ? '#1E535A' : '#CBF1F5';
+        ctx.fillStyle = node.is_pinned ? '#FF2E63' : isDark ? '#27272A' : '#CBF1F5';
       }
       ctx.fill();
       ctx.lineWidth = isSelected ? 2.4 / globalScale : 1.4 / globalScale;
@@ -141,7 +141,7 @@ export function MapPage() {
         : node.is_pinned
           ? '#be1241'
           : isDark
-            ? '#A6E3E9'
+            ? '#D4D4D8'
             : '#0F3D40';
       ctx.stroke();
 
@@ -162,16 +162,16 @@ export function MapPage() {
       ctx.fillStyle = isSelected
         ? '#FF2E63'
         : isDark
-          ? 'rgba(12, 37, 41, 0.94)'
+          ? 'rgba(10, 10, 13, 0.96)'
           : 'rgba(255, 255, 255, 0.94)';
       ctx.fill();
       ctx.lineWidth = 0.8 / globalScale;
-      ctx.strokeStyle = isSelected ? '#FF2E63' : isDark ? '#25616A' : '#A6E3E9';
+      ctx.strokeStyle = isSelected ? '#FF2E63' : isDark ? '#3F3F46' : '#A6E3E9';
       ctx.stroke();
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = isSelected ? '#FFFFFF' : isDark ? '#E3FDFD' : '#0F3D40';
+      ctx.fillStyle = isSelected ? '#FFFFFF' : isDark ? '#F4F4F5' : '#0F3D40';
       ctx.fillText(label, x, labelY);
     },
     [isDark, selected],
@@ -207,21 +207,21 @@ export function MapPage() {
 
   const hasFilters = Boolean(authorFilter || sourceFilter || topicFilter || dateFrom || dateTo);
   const filterClass =
-    'h-9 rounded-xl border border-[#A6E3E9] bg-white px-3 text-xs font-semibold focus:border-[#FF2E63] focus:outline-none dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD]';
+    'h-9 rounded-xl border border-[#A6E3E9] bg-white px-3 text-xs font-semibold focus:border-[#FF2E63] focus:outline-none dark:border-zinc-800 dark:bg-[#09090B] dark:text-zinc-100';
 
   return (
     <div className="space-y-6">
-      <section className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60 dark:border-[#1B4B52]">
+      <section className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60 dark:border-zinc-800">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[#FF2E63]/12 text-[#FF2E63]">
               <Compass className="h-4 w-4" />
             </span>
             <div>
-              <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-[#E3FDFD]">
+              <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-zinc-100">
                 Memory Map
               </h1>
-              <p className="text-xs text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
+              <p className="text-xs text-[#0F3D40]/75 dark:text-zinc-400">
                 Sources, authors/speakers, and important or pinned memories (capped around 60 visible nodes).
               </p>
             </div>
@@ -244,7 +244,7 @@ export function MapPage() {
                   setDateFrom('');
                   setDateTo('');
                 }}
-                className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#A6E3E9] bg-white px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-[#1E535A] dark:bg-[#0D2B30] dark:text-[#E3FDFD] transition"
+                className="inline-flex h-8 items-center gap-1 rounded-xl border border-[#A6E3E9] bg-white px-3 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#141418] dark:text-zinc-200 transition"
               >
                 <RotateCcw className="h-3 w-3" />
                 Reset
@@ -310,17 +310,17 @@ export function MapPage() {
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
         <div
           ref={containerRef}
-          className="relative lg:col-span-8 overflow-hidden rounded-3xl border border-[#A6E3E9] bg-white/85 dark:border-[#1D4F56] dark:bg-[#081F23] shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] min-h-[440px]"
+          className="relative lg:col-span-8 overflow-hidden rounded-3xl border border-[#A6E3E9] bg-white/85 dark:border-zinc-800 dark:bg-black shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none min-h-[440px]"
         >
-          <div className="absolute right-3.5 top-3.5 z-10 inline-flex items-center gap-1 rounded-xl border border-[#A6E3E9] bg-white/95 dark:border-[#1E535A] dark:bg-[#0C262B]/95 p-1 shadow-xs backdrop-blur-xs">
+          <div className="absolute right-3.5 top-3.5 z-10 inline-flex items-center gap-1 rounded-xl border border-[#A6E3E9] bg-white/95 dark:border-zinc-800 dark:bg-[#0D0D10]/95 p-1 shadow-xs backdrop-blur-xs">
             <button
               type="button"
               aria-label="Zoom in"
               onClick={() => fgRef.current?.zoom((fgRef.current.zoom() || 1) * 1.25, 250)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold hover:bg-[#CBF1F5] dark:hover:bg-[#143D44] transition"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold hover:bg-[#CBF1F5] dark:hover:bg-[#19191F] transition"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -328,14 +328,14 @@ export function MapPage() {
               type="button"
               aria-label="Zoom out"
               onClick={() => fgRef.current?.zoom((fgRef.current.zoom() || 1) * 0.8, 250)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold hover:bg-[#CBF1F5] dark:hover:bg-[#143D44] transition"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold hover:bg-[#CBF1F5] dark:hover:bg-[#19191F] transition"
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={fitViewSafely}
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#CBF1F5] px-2.5 text-xs font-bold hover:bg-[#A6E3E9] dark:bg-[#143D44] dark:hover:bg-[#1D565F] transition"
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#CBF1F5] px-2.5 text-xs font-bold hover:bg-[#A6E3E9] dark:bg-[#19191F] dark:text-zinc-200 dark:hover:bg-[#24242C] transition"
             >
               <Maximize2 className="h-3 w-3" />
               Fit
@@ -350,7 +350,7 @@ export function MapPage() {
             <div className="flex h-[440px] flex-col items-center justify-center p-8 text-center">
               <Sparkles className="h-8 w-8 text-[#FF2E63] mb-2" />
               <h2 className="text-lg font-extrabold">Your Memory Map is waiting to grow</h2>
-              <p className="mt-2 max-w-md text-sm text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
+              <p className="mt-2 max-w-md text-sm text-[#0F3D40]/75 dark:text-zinc-400">
                 Save notes mentioning authors, podcasts, books, or pin an important memory — your map will connect them automatically as you capture.
               </p>
             </div>
@@ -365,7 +365,7 @@ export function MapPage() {
               maxZoom={2.5}
               nodeCanvasObjectMode={() => 'replace'}
               nodeCanvasObject={drawNode}
-              linkColor={() => (isDark ? '#25616A' : '#A6E3E9')}
+              linkColor={() => (isDark ? '#27272A' : '#A6E3E9')}
               linkWidth={1.6}
               onNodeClick={(node) => setSelected(node)}
               cooldownTicks={80}
@@ -374,35 +374,45 @@ export function MapPage() {
           )}
         </div>
 
-        <aside className="surface-card lg:col-span-4 rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-5 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] max-h-[620px] overflow-y-auto">
+        <aside className="surface-card lg:col-span-4 flex flex-col justify-between rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-5 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none min-h-[440px] max-h-[620px] overflow-y-auto">
           {!selected ? (
-            <div className="text-sm text-[#0F3D40]/80 dark:text-[#A6E3E9]/80 space-y-4">
-              <div>
-                <h2 className="text-base font-extrabold text-[#0F3D40] dark:text-[#E3FDFD]">
-                  Node inspector
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed">
-                  Click any source, author, or memory node on the map to inspect details, ask across all notes by an author (combined), or pick an individual note.
-                </p>
+            <div className="flex h-full flex-col justify-between text-sm text-[#0F3D40]/80 dark:text-zinc-300 space-y-4">
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-base font-extrabold text-[#0F3D40] dark:text-zinc-100">
+                    Node inspector
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#0F3D40]/75 dark:text-zinc-400">
+                    Click any source, author, or memory node on the map to inspect details, ask across all notes by an author (combined), or pick an individual note.
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-[#A6E3E9]/80 bg-[#CBF1F5]/45 dark:border-zinc-800 dark:bg-[#111115] p-3.5 space-y-2.5 text-xs font-semibold">
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-3 w-3 rounded-full bg-[#71C9CE] border border-[#0F3D40] dark:border-zinc-300" /> Source
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-3 w-3 rounded-full bg-[#A6E3E9] dark:bg-zinc-600 border border-[#0F3D40] dark:border-zinc-300" /> Author / Speaker
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-3 w-3 rounded-full bg-[#CBF1F5] dark:bg-zinc-800 border border-[#0F3D40] dark:border-zinc-300" /> Important Memory
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="h-3 w-3 rounded-full bg-[#FF2E63] border border-[#be1241]" /> Pinned Memory
+                  </div>
+                </div>
               </div>
-              <div className="rounded-2xl border border-[#A6E3E9]/80 bg-[#CBF1F5]/45 dark:border-[#1B4B52] dark:bg-[#081F23] p-3.5 space-y-2 text-xs font-semibold">
-                <div className="flex items-center gap-2.5">
-                  <span className="h-3 w-3 rounded-full bg-[#71C9CE] border border-[#0F3D40] dark:border-[#E3FDFD]" /> Source
+              {data && (
+                <div className="rounded-2xl border border-[#A6E3E9]/70 bg-[#E3FDFD]/60 dark:border-zinc-800 dark:bg-[#111115] p-3.5 text-xs space-y-1">
+                  <div className="font-bold text-[#0F3D40] dark:text-zinc-100">Graph overview</div>
+                  <div className="text-[#0F3D40]/70 dark:text-zinc-400 tabular-nums">
+                    {data.stats.visible_nodes} visible node(s) · {data.links.length} connection(s)
+                  </div>
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="h-3 w-3 rounded-full bg-[#A6E3E9] dark:bg-[#32828A] border border-[#0F3D40] dark:border-[#E3FDFD]" /> Author / Speaker
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="h-3 w-3 rounded-full bg-[#CBF1F5] dark:bg-[#1E535A] border border-[#0F3D40] dark:border-[#E3FDFD]" /> Important Memory
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <span className="h-3 w-3 rounded-full bg-[#FF2E63] border border-[#be1241]" /> Pinned Memory
-                </div>
-              </div>
+              )}
             </div>
           ) : (
             <div className="space-y-3.5 text-sm">
-              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#A6E3E9]/60 dark:border-[#1B4B52]">
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#A6E3E9]/60 dark:border-zinc-800">
                 <div>
                   <span className="rounded-full bg-[#FF2E63]/10 border border-[#FF2E63]/35 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#FF2E63]">
                     {selected.kind}
@@ -412,7 +422,7 @@ export function MapPage() {
                 <button
                   type="button"
                   onClick={() => setSelected(null)}
-                  className="rounded-lg border border-[#A6E3E9] bg-white px-2.5 py-1 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-[#1E535A] dark:bg-[#0D2B30] dark:text-[#E3FDFD] transition"
+                  className="rounded-lg border border-[#A6E3E9] bg-white px-2.5 py-1 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#141418] dark:text-zinc-200 transition"
                 >
                   Close
                 </button>
@@ -423,7 +433,7 @@ export function MapPage() {
                   {selected.items?.map((item) => (
                     <li
                       key={item.id}
-                      className="rounded-xl bg-[#E3FDFD] dark:bg-[#081F23] px-3 py-2 border border-[#A6E3E9] dark:border-[#1E535A] font-medium"
+                      className="rounded-xl bg-[#E3FDFD] dark:bg-[#111115] px-3 py-2 border border-[#A6E3E9] dark:border-zinc-800 font-medium"
                     >
                       {item.label}
                     </li>
@@ -433,11 +443,11 @@ export function MapPage() {
                 <>
                   {selected.summary && <p className="text-sm leading-relaxed">{selected.summary}</p>}
                   {selected.raw_text && (
-                    <blockquote className="rounded-2xl border-l-4 border-[#FF2E63] bg-[#E3FDFD]/75 dark:bg-[#081F23] p-3 text-xs whitespace-pre-wrap border border-y-[#A6E3E9]/50 border-r-[#A6E3E9]/50 dark:border-y-[#1B4B52] dark:border-r-[#1B4B52]">
+                    <blockquote className="rounded-2xl border-l-4 border-[#FF2E63] bg-[#E3FDFD]/75 dark:bg-black p-3 text-xs whitespace-pre-wrap border border-y-[#A6E3E9]/50 border-r-[#A6E3E9]/50 dark:border-y-zinc-800 dark:border-r-zinc-800">
                       {selected.raw_text}
                     </blockquote>
                   )}
-                  <div className="rounded-2xl bg-[#CBF1F5]/45 dark:bg-[#0D2B30] p-3 space-y-1 text-xs border border-[#A6E3E9]/70 dark:border-[#1B4B52]">
+                  <div className="rounded-2xl bg-[#CBF1F5]/45 dark:bg-[#111115] p-3 space-y-1 text-xs border border-[#A6E3E9]/70 dark:border-zinc-800">
                     {selected.author_or_speaker && (
                       <p><span className="font-bold">Author:</span> {selected.author_or_speaker}</p>
                     )}
@@ -460,14 +470,14 @@ export function MapPage() {
                         <button
                           type="button"
                           onClick={() => void handleTogglePin(selected)}
-                          className="rounded-xl border border-[#A6E3E9] bg-white px-3 py-2 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-[#1E535A] dark:bg-[#0D2B30] dark:text-[#E3FDFD] transition"
+                          className="rounded-xl border border-[#A6E3E9] bg-white px-3 py-2 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#141418] dark:text-zinc-200 transition"
                         >
                           {selected.is_pinned ? 'Unpin' : 'Pin'}
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingNoteId(selected.note_id!)}
-                          className="rounded-xl border border-[#A6E3E9] bg-white px-3 py-2 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-[#1E535A] dark:bg-[#0D2B30] dark:text-[#E3FDFD] transition"
+                          className="rounded-xl border border-[#A6E3E9] bg-white px-3 py-2 text-xs font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#141418] dark:text-zinc-200 transition"
                         >
                           Edit
                         </button>
@@ -487,18 +497,18 @@ export function MapPage() {
                   </div>
 
                   {selected.connected_notes && selected.connected_notes.length > 0 && (
-                    <div className="pt-3 border-t border-[#A6E3E9]/80 dark:border-[#1B4B52] space-y-2.5">
-                      <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F3D40]/70 dark:text-[#A6E3E9]/70">
+                    <div className="pt-3 border-t border-[#A6E3E9]/80 dark:border-zinc-800 space-y-2.5">
+                      <h3 className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F3D40]/70 dark:text-zinc-400">
                         Individual notes
                       </h3>
                       {selected.connected_notes.map((cn) => (
                         <div
                           key={cn.id}
-                          className="rounded-2xl border border-[#A6E3E9] bg-white/90 dark:border-[#1E535A] dark:bg-[#0D2B30] p-3 text-xs space-y-1.5"
+                          className="rounded-2xl border border-[#A6E3E9] bg-white/90 dark:border-zinc-800 dark:bg-[#111115] p-3 text-xs space-y-1.5"
                         >
-                          <div className="font-bold text-[#0F3D40] dark:text-[#E3FDFD]">{cn.title}</div>
-                          <p className="text-[#0F3D40]/80 dark:text-[#CBEFF2]/80 leading-relaxed">{cn.excerpt}</p>
-                          <div className="text-[11px] text-[#0F3D40]/60 dark:text-[#A6E3E9]/60">{cn.created_at_local}</div>
+                          <div className="font-bold text-[#0F3D40] dark:text-zinc-100">{cn.title}</div>
+                          <p className="text-[#0F3D40]/80 dark:text-zinc-300 leading-relaxed">{cn.excerpt}</p>
+                          <div className="text-[11px] text-[#0F3D40]/60 dark:text-zinc-500">{cn.created_at_local}</div>
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             <button
                               type="button"
@@ -510,7 +520,7 @@ export function MapPage() {
                             <button
                               type="button"
                               onClick={() => setEditingNoteId(cn.id)}
-                              className="rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] dark:border-[#1E535A] dark:bg-[#081F23] px-2.5 py-1 font-bold hover:border-[#FF2E63]/50 transition"
+                              className="rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] dark:border-zinc-700 dark:bg-[#09090B] px-2.5 py-1 font-bold hover:border-[#FF2E63]/50 transition"
                             >
                               Edit
                             </button>

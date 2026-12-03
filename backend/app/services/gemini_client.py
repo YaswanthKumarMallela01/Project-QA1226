@@ -286,6 +286,20 @@ class GeminiProvider(ABC):
     ) -> RecallAnswerSchema:
         raise NotImplementedError
 
+    def answer_recall_stream(
+        self,
+        query: str,
+        candidates: list[dict[str, str | None]],
+        *,
+        allow_general_knowledge: bool = False,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> RecallAnswerSchema:
+        return self.answer_recall(
+            query,
+            candidates,
+            allow_general_knowledge=allow_general_knowledge,
+        )
+
     @abstractmethod
     def generate_digest_insights(
         self,
@@ -912,12 +926,13 @@ class OllamaProvider(GeminiProvider):
     def extract_note_metadata(self, raw_text: str) -> NoteExtractionSchema:
         return self.extract_note_metadata_stream(raw_text, on_event=None)
 
-    def answer_recall(
+    def answer_recall_stream(
         self,
         query: str,
         candidates: list[dict[str, str | None]],
         *,
         allow_general_knowledge: bool = False,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> RecallAnswerSchema:
         system_prompt, user_prompt = _recall_prompts(
             query,
@@ -929,6 +944,7 @@ class OllamaProvider(GeminiProvider):
             user_prompt=user_prompt,
             json_schema=_RECALL_JSON_SCHEMA,
             temperature=0.1,
+            on_event=on_event,
         )
         try:
             parsed = RecallAnswerSchema.model_validate_json(raw_json)
@@ -937,6 +953,20 @@ class OllamaProvider(GeminiProvider):
             return parsed
         except Exception as exc:
             raise GeminiUnavailableError(f"Ollama returned malformed recall JSON: {exc}") from exc
+
+    def answer_recall(
+        self,
+        query: str,
+        candidates: list[dict[str, str | None]],
+        *,
+        allow_general_knowledge: bool = False,
+    ) -> RecallAnswerSchema:
+        return self.answer_recall_stream(
+            query,
+            candidates,
+            allow_general_knowledge=allow_general_knowledge,
+            on_event=None,
+        )
 
     def generate_digest_insights(
         self,

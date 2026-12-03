@@ -58,13 +58,13 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <section className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60 dark:border-[#1D4F56]">
+      <section className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60 dark:border-zinc-800">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[#FF2E63]/12 text-[#FF2E63]">
               {showTrash ? <Trash2 className="h-4 w-4" /> : <BookOpen className="h-4 w-4" />}
             </span>
-            <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-[#E3FDFD]">
+            <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-zinc-100">
               {showTrash ? 'Trash' : 'Your Notes Timeline'}
             </h1>
           </div>
@@ -76,7 +76,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
               className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-4 text-xs font-bold transition ${
                 showTrash
                   ? 'border-[#FF2E63]/50 bg-[#FF2E63]/10 text-[#FF2E63]'
-                  : 'border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] text-[#0F3D40] dark:text-[#E3FDFD] hover:border-[#FF2E63]/40'
+                  : 'border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#141418] text-[#0F3D40] dark:text-zinc-100 hover:border-[#FF2E63]/40'
               }`}
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -94,17 +94,17 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
         </div>
 
         <div className="relative mt-4">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#0F3D40]/45 dark:text-[#A6E3E9]/50" />
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#0F3D40]/45 dark:text-zinc-500" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter notes by text, title, author, or source..."
-            className="h-10 w-full rounded-2xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white dark:bg-[#081F23] pl-10 pr-4 text-sm text-[#0F3D40] dark:text-[#E3FDFD] placeholder:text-[#0F3D40]/45 dark:placeholder:text-[#A6E3E9]/45 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+            className="h-10 w-full rounded-2xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] pl-10 pr-4 text-sm text-[#0F3D40] dark:text-zinc-100 placeholder:text-[#0F3D40]/45 dark:placeholder:text-zinc-500 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
           />
         </div>
         {showTrash && (
-          <p className="mt-2.5 text-xs text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
+          <p className="mt-2.5 text-xs text-[#0F3D40]/75 dark:text-zinc-400">
             Items in Trash are kept for 30 days and are only purged automatically after a recent verified backup is confirmed.
           </p>
         )}
@@ -113,7 +113,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
       {loading ? (
         <p className="text-center text-sm py-8 font-medium">Loading notes...</p>
       ) : notes.length === 0 ? (
-        <div className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-8 text-center text-sm font-medium">
+        <div className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-8 text-center text-sm font-medium">
           {showTrash ? 'Trash is empty.' : 'No notes yet. Head to Capture to save your first memory.'}
         </div>
       ) : (
@@ -130,7 +130,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
                   <button
                     type="button"
                     onClick={() => void handleMoveToTrash(n.id)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#A6E3E9] dark:border-[#1D4F56] bg-white/85 dark:bg-[#081F23] px-3 text-xs font-bold text-[#0F3D40]/80 dark:text-[#A6E3E9] hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white/85 dark:bg-[#141418] px-3 text-xs font-bold text-[#0F3D40]/80 dark:text-zinc-300 hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Move to Trash
@@ -140,7 +140,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
                     <button
                       type="button"
                       onClick={() => void handleRestore(n.id)}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#71C9CE] dark:bg-[#143D44] px-3.5 text-xs font-bold text-[#0F3D40] dark:text-[#E3FDFD] hover:bg-[#A6E3E9] dark:hover:bg-[#1B4D56] transition"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#71C9CE] dark:bg-[#18181D] px-3.5 text-xs font-bold text-[#0F3D40] dark:text-zinc-100 hover:bg-[#A6E3E9] dark:hover:bg-[#24242C] transition"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Restore
@@ -166,7 +166,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
                       <button
                         type="button"
                         onClick={() => setConfirmPermanentId(n.id)}
-                        className="h-8 rounded-xl border border-[#FF2E63]/35 bg-white dark:bg-[#081F23] px-3 text-xs font-bold text-[#FF2E63] hover:bg-[#FF2E63]/10 transition"
+                        className="h-8 rounded-xl border border-[#FF2E63]/35 bg-white dark:bg-[#141418] px-3 text-xs font-bold text-[#FF2E63] hover:bg-[#FF2E63]/10 transition"
                       >
                         Delete permanently
                       </button>

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import logging
 import re
+import time as pytime
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone
 from typing import Any
@@ -233,6 +235,8 @@ def hybrid_retrieve_notes(
     provider: GeminiProvider | None = None,
     settings: Settings | None = None,
     now_utc: datetime | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    run_t0: float | None = None,
 ) -> tuple[list[tuple[Note, float, dict[str, Any]]], TimeWindow | None]:
     """
     Hybrid user-scoped retrieval:
@@ -243,7 +247,48 @@ def hybrid_retrieve_notes(
     """
     cfg = settings or get_settings()
     gem = provider or get_gemini_provider(cfg)
+    t0 = run_t0 if run_t0 is not None else pytime.monotonic()
+
+    def emit(
+        stage: str,
+        status: str,
+        detail: str | None = None,
+        *,
+        trace_line: str | None = None,
+        ephemeral_delta: bool = False,
+        **extra: Any,
+    ) -> None:
+        if on_progress is None:
+            return
+        payload: dict[str, Any] = {
+            "stage": stage,
+            "status": status,
+            "provider": cfg.active_ai_provider,
+            "model": cfg.active_chat_model,
+            "elapsed_ms": int((pytime.monotonic() - t0) * 1000),
+            **extra,
+        }
+        if detail:
+            payload["detail"] = detail
+        if trace_line:
+            payload["trace_line"] = trace_line
+        if ephemeral_delta:
+            payload["ephemeral_delta"] = True
+        on_progress(payload)
+
     time_win = parse_time_filter(query, user.timezone, now_utc=now_utc)
+    scope_desc = f"{scope_type}={scope_value}" if scope_type and scope_value else "all_memories"
+    emit(
+        "Parsing query",
+        "completed",
+        f"Scope: {scope_desc}" + (f" · Time filter: {time_win.description}" if time_win else ""),
+        trace_line=(
+            f"[scope] Parsed query ({len(query)} chars, {scope_desc}"
+            + (f", window={time_win.description}" if time_win else "")
+            + ")"
+        ),
+    )
+
     base_filters = _base_note_filters(
         user.id,
         time_window=time_win,
@@ -254,6 +299,13 @@ def hybrid_retrieve_notes(
 
     # 1. Vector signal (scoped to matching embedding model + dimensionality)
     vector_ranked: list[tuple[uuid.UUID, float]] = []
+    emit(
+        "Embedding query",
+        "in_progress",
+        f"Encoding query into {cfg.gemini_embed_dim}d vector via {cfg.active_embed_model}...",
+        embed_model=cfg.active_embed_model,
+    )
+    emb_t0 = pytime.monotonic()
     try:
         check_and_consume_ai_call(db, user, calls=1, settings=cfg)
         q_vec, q_model, q_dim = gem.embed_text(query, task_type="RETRIEVAL_QUERY")
@@ -275,9 +327,30 @@ def hybrid_retrieve_notes(
         for nid, min_dist in vec_rows:
             sim = max(0.0, 1.0 - float(min_dist or 1.0))
             vector_ranked.append((nid, sim))
+        emb_ms = int((pytime.monotonic() - emb_t0) * 1000)
+        emit(
+            "Embedding query",
+            "completed",
+            f"Encoded query into {q_dim}d vector ({q_model}) in {emb_ms}ms.",
+            trace_line=f"[vector] Query encoded -> {q_dim}d vector ({q_model}), vector_hits={len(vector_ranked)} in {emb_ms}ms",
+            embed_model=q_model,
+        )
     except GeminiUnavailableError as exc:
         logger.warning("Vector search skipped due to AI unavailability: %s", exc)
         db.rollback()
+        emit(
+            "Embedding query",
+            "completed",
+            "Skipped neural vector step; using lexical + trigram retrieval.",
+            trace_line="[warn] Vector step skipped (using PostgreSQL FTS + pg_trgm fallback)",
+        )
+
+    search_t0 = pytime.monotonic()
+    emit(
+        "Hybrid search",
+        "in_progress",
+        "Merging pgvector, PostgreSQL tsvector, and pg_trgm ranks via RRF...",
+    )
 
     # 2. Full-text search ('simple' config for multilingual text)
     fts_ranked: list[tuple[uuid.UUID, float]] = []
@@ -361,6 +434,13 @@ def hybrid_retrieve_notes(
             signals[nid] = {"filter_match": 1.0}
 
     if not rrf_scores:
+        search_ms = int((pytime.monotonic() - search_t0) * 1000)
+        emit(
+            "Hybrid search",
+            "completed",
+            f"Scanned PostgreSQL indexes in {search_ms}ms (0 matches).",
+            trace_line=f"[postgres] RRF merge completed in {search_ms}ms (0 candidates matched)",
+        )
         return [], time_win
 
     ordered_ids = sorted(rrf_scores.keys(), key=lambda nid: rrf_scores[nid], reverse=True)[:limit]
@@ -375,6 +455,17 @@ def hybrid_retrieve_notes(
     for nid in ordered_ids:
         if nid in notes_by_id:
             results.append((notes_by_id[nid], rrf_scores[nid], signals.get(nid, {})))
+    search_ms = int((pytime.monotonic() - search_t0) * 1000)
+    emit(
+        "Hybrid search",
+        "completed",
+        f"Matched {len(results)} candidate note(s) via RRF in {search_ms}ms.",
+        trace_line=(
+            f"[postgres] RRF top-{len(results)} retrieved in {search_ms}ms "
+            f"(vec={len(vector_ranked)}, fts={len(fts_ranked)}, trgm={len(trgm_ranked)})"
+        ),
+        candidates=len(results),
+    )
     return results, time_win
 
 
@@ -525,9 +616,39 @@ def answer_recall_query(
     scope_note_id: uuid.UUID | None = None,
     provider: GeminiProvider | None = None,
     settings: Settings | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    run_t0: float | None = None,
 ) -> dict[str, Any]:
     cfg = settings or get_settings()
     gem = provider or get_gemini_provider(cfg)
+    t0 = run_t0 if run_t0 is not None else pytime.monotonic()
+
+    def emit(
+        stage: str,
+        status: str,
+        detail: str | None = None,
+        *,
+        trace_line: str | None = None,
+        ephemeral_delta: bool = False,
+        **extra: Any,
+    ) -> None:
+        if on_progress is None:
+            return
+        payload: dict[str, Any] = {
+            "stage": stage,
+            "status": status,
+            "provider": cfg.active_ai_provider,
+            "model": cfg.active_chat_model,
+            "elapsed_ms": int((pytime.monotonic() - t0) * 1000),
+            **extra,
+        }
+        if detail:
+            payload["detail"] = detail
+        if trace_line:
+            payload["trace_line"] = trace_line
+        if ephemeral_delta:
+            payload["ephemeral_delta"] = True
+        on_progress(payload)
 
     retrieved, time_win = hybrid_retrieve_notes(
         db,
@@ -539,9 +660,17 @@ def answer_recall_query(
         scope_note_id=scope_note_id,
         provider=gem,
         settings=cfg,
+        on_progress=on_progress,
+        run_t0=t0,
     )
 
     if not retrieved:
+        emit(
+            "Synthesizing answer",
+            "completed",
+            "No candidate notes matched this scope.",
+            trace_line="[ollama] Skipped synthesis (0 matching candidates)",
+        )
         return {
             "status": "not_found",
             "message": "I couldn't find this in your memory.",
@@ -569,17 +698,96 @@ def answer_recall_query(
 
     llm_plan: RecallAnswerSchema | None = None
     llm_error: str | None = None
+    emit(
+        "Synthesizing answer",
+        "in_progress",
+        f"Streaming synthesis from {cfg.active_chat_model} across {len(candidates_payload)} candidate(s)...",
+        trace_line=f"[{cfg.active_ai_provider}] POST /api/chat model={cfg.active_chat_model} candidates={len(candidates_payload)} stream=true",
+        phase="connect",
+    )
+    last_phase_logged: str | None = None
+
+    def on_model_event(ev: dict[str, Any]) -> None:
+        nonlocal last_phase_logged
+        phase = str(ev.get("phase") or "generating")
+        tokens = int(ev.get("tokens") or 0)
+        tok_s = float(ev.get("tokens_per_sec") or 0.0)
+        inf_ms = int(ev.get("elapsed_ms") or 0)
+        stream_txt = str(ev.get("stream_text") or "")
+        think_tail = str(ev.get("thinking_tail") or "")
+
+        trace_msg: str | None = None
+        is_delta = True
+        if phase == "connect" and last_phase_logged != "connect":
+            last_phase_logged = "connect"
+            trace_msg = f"[{cfg.active_ai_provider}] Warming context for {len(candidates_payload)} note(s) on {cfg.active_chat_model}..."
+            is_delta = False
+        elif phase == "thinking" and last_phase_logged != "thinking":
+            last_phase_logged = "thinking"
+            trace_msg = f"[{cfg.active_ai_provider}] Reasoning over matched memories..."
+            is_delta = False
+        elif phase == "generating" and last_phase_logged != "generating":
+            last_phase_logged = "generating"
+            trace_msg = f"[{cfg.active_ai_provider}] Streaming synthesized Recall JSON..."
+            is_delta = False
+        elif phase == "done":
+            last_phase_logged = "done"
+            trace_msg = (
+                f"[{cfg.active_ai_provider}] done_reason={ev.get('done_reason', 'stop')} · "
+                f"prompt_tok={ev.get('prompt_eval_count', 0)} · eval_tok={tokens} · "
+                f"speed={tok_s:.1f} tok/s · eval={ev.get('eval_ms', inf_ms)}ms"
+            )
+            is_delta = False
+
+        detail_msg = (
+            f"{cfg.active_chat_model} reasoning ({round(inf_ms / 1000, 1)}s · {tokens} tok)..."
+            if phase == "thinking"
+            else f"{cfg.active_chat_model} synthesizing answer ({tokens} tok · {tok_s:.1f} tok/s · {round(inf_ms / 1000, 1)}s)..."
+            if phase == "generating"
+            else f"Loading {cfg.active_chat_model} prompt context ({len(candidates_payload)} notes)..."
+            if phase == "connect"
+            else f"Synthesized answer completed ({tokens} tokens · {tok_s:.1f} tok/s)."
+        )
+        emit(
+            "Synthesizing answer",
+            "in_progress",
+            detail_msg,
+            trace_line=trace_msg,
+            ephemeral_delta=is_delta,
+            phase=phase,
+            tokens=tokens,
+            tokens_per_sec=tok_s,
+            inference_ms=inf_ms,
+            stream_text=stream_txt,
+            thinking_tail=think_tail,
+        )
+
+    synth_t0 = pytime.monotonic()
     try:
         check_and_consume_ai_call(db, user, calls=1, settings=cfg)
-        llm_plan = gem.answer_recall(
+        llm_plan = gem.answer_recall_stream(
             query,
             candidates_payload,
             allow_general_knowledge=allow_general_knowledge,
+            on_event=on_model_event,
         )
         db.commit()
+        synth_ms = int((pytime.monotonic() - synth_t0) * 1000)
+        emit(
+            "Synthesizing answer",
+            "completed",
+            f"Grounded synthesis complete across {len(candidates_payload)} candidate(s) in {round(synth_ms / 1000, 1)}s.",
+            trace_line=f"[schema] Validated RecallAnswerSchema in {synth_ms}ms",
+        )
     except GeminiUnavailableError as exc:
         db.rollback()
         llm_error = str(exc)
+        emit(
+            "Synthesizing answer",
+            "completed",
+            f"Local AI paused ({llm_error[:110]}); showing deterministic hybrid matches.",
+            trace_line=f"[warn] AI synthesis paused ({llm_error[:110]}); using hybrid RRF fallback",
+        )
 
     def build_card(note: Note, confidence: str, reason: str, summary_override: str | None = None, is_closest: bool = False) -> dict[str, Any]:
         clean_summary = _sanitize_uuid_references(

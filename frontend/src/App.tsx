@@ -50,8 +50,8 @@ export function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-[#0F3D40] dark:text-[#E3FDFD]">
-        <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#A6E3E9] dark:border-[#1E535A] border-t-[#FF2E63]" />
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 text-[#0F3D40] dark:text-zinc-100">
+        <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#A6E3E9] dark:border-zinc-800 border-t-[#FF2E63]" />
         <span className="text-sm font-bold tracking-tight">Loading Project -QA1226...</span>
       </div>
     );

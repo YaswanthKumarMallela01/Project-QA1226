@@ -71,6 +71,21 @@ export interface RecallMatch {
   title?: string | null;
 }
 
+export interface RecallHistoryItem {
+  id: string;
+  asked_at: string;
+  created_at: string;
+  query: string;
+  scope_mode: 'all' | 'author' | 'note';
+  scope_label: string;
+  selected_author: string;
+  selected_note_id: string;
+  extra_scope_type: string | null;
+  extra_scope_value: string | null;
+  allow_general: boolean;
+  result: RecallResponse;
+}
+
 export interface RecallResponse {
   status: 'matched' | 'not_found';
   message: string;
@@ -79,6 +94,7 @@ export interface RecallResponse {
   closest_matches: RecallMatch[];
   general_knowledge?: { label: string; text: string } | null;
   llm_degraded?: boolean;
+  history_item?: RecallHistoryItem;
 }
 
 export interface NoteFacets {

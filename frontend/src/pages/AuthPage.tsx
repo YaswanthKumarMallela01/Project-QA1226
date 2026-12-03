@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Moon, Sparkles, Sun } from 'lucide-react';
 import { ApiError, api } from '../api';
+import { useTheme } from '../theme';
 import type { UserInfo } from '../types';
 
 type AuthMode = 'login' | 'signup' | 'verify-otp' | 'forgot' | 'reset';
@@ -10,6 +11,7 @@ interface AuthPageProps {
 }
 
 export function AuthPage({ onAuthenticated }: AuthPageProps) {
+  const { isDark, toggleTheme } = useTheme();
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -174,29 +176,44 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
     }
   };
 
+  const inputClass =
+    'h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10 dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD] dark:placeholder:text-[#A6E3E9]/45';
+
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-10 text-[#0F3D40]">
-      <div className="surface-card w-full max-w-md overflow-hidden rounded-3xl border border-[#A6E3E9] shadow-[0_20px_48px_-16px_rgba(15,61,64,0.22)]">
+    <div className="relative min-h-screen flex flex-col items-center justify-center px-4 py-10 text-[#0F3D40] dark:text-[#E3FDFD]">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label="Toggle dark mode"
+        title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        className="absolute right-5 top-5 inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#A6E3E9] bg-white/85 text-[#0F3D40] shadow-xs hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-[#1E535A] dark:bg-[#0C262B] dark:text-[#E3FDFD] transition"
+      >
+        {isDark ? <Sun className="h-4 w-4 text-[#FF2E63]" /> : <Moon className="h-4 w-4" />}
+      </button>
+
+      <div className="surface-card w-full max-w-md overflow-hidden rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] shadow-[0_20px_48px_-16px_rgba(15,61,64,0.22)]">
         <div className="h-1.5 w-full bg-gradient-to-r from-[#71C9CE] via-[#FF2E63] to-[#71C9CE]" />
         <div className="p-8">
           <div className="text-center mb-6">
             <div className="mx-auto mb-3 inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF2E63] to-[#ff5480] text-white shadow-sm shadow-[#FF2E63]/30">
               <Sparkles className="h-5 w-5" />
             </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-[#0F3D40]">Project -QA1226</h1>
-            <p className="mt-1 text-sm text-[#0F3D40]/75">
+            <h1 className="text-2xl font-extrabold tracking-tight text-[#0F3D40] dark:text-[#E3FDFD]">
+              Project -QA1226
+            </h1>
+            <p className="mt-1 text-sm text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
               A calm, local-first personal memory space.
             </p>
           </div>
 
-          <div className="mb-6 flex rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/75 p-1 text-sm font-bold">
+          <div className="mb-6 flex rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/75 dark:border-[#1E535A] dark:bg-[#081F23] p-1 text-sm font-bold">
             <button
               type="button"
               onClick={() => switchMode('login')}
               className={`flex-1 rounded-xl py-2 transition ${
                 mode === 'login'
-                  ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/35'
-                  : 'text-[#0F3D40]/70 hover:text-[#0F3D40]'
+                  ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/35 dark:bg-[#143D44] dark:text-[#E3FDFD] dark:ring-[#FF2E63]/55'
+                  : 'text-[#0F3D40]/70 hover:text-[#0F3D40] dark:text-[#A6E3E9]/70 dark:hover:text-[#E3FDFD]'
               }`}
             >
               Sign in
@@ -206,8 +223,8 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
               onClick={() => switchMode('signup')}
               className={`flex-1 rounded-xl py-2 transition ${
                 mode === 'signup' || mode === 'verify-otp'
-                  ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/35'
-                  : 'text-[#0F3D40]/70 hover:text-[#0F3D40]'
+                  ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/35 dark:bg-[#143D44] dark:text-[#E3FDFD] dark:ring-[#FF2E63]/55'
+                  : 'text-[#0F3D40]/70 hover:text-[#0F3D40] dark:text-[#A6E3E9]/70 dark:hover:text-[#E3FDFD]'
               }`}
             >
               Create account
@@ -215,14 +232,14 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
           </div>
 
           {info && (
-            <div className="mb-4 rounded-xl border border-[#71C9CE] bg-[#E3FDFD] px-4 py-3 text-sm font-medium text-[#0F3D40]">
+            <div className="mb-4 rounded-xl border border-[#71C9CE] bg-[#E3FDFD] dark:border-[#1E535A] dark:bg-[#0D2B30] px-4 py-3 text-sm font-medium text-[#0F3D40] dark:text-[#E3FDFD]">
               {info}
             </div>
           )}
           {error && (
             <div
               role="alert"
-              className="mb-4 rounded-xl border border-[#FF2E63]/40 bg-white px-4 py-3 text-sm font-medium text-[#0F3D40]"
+              className="mb-4 rounded-xl border border-[#FF2E63]/40 bg-white dark:bg-[#1A1320] px-4 py-3 text-sm font-medium text-[#0F3D40] dark:text-[#FFE3EA]"
             >
               <p>{error}</p>
               {canResendFromLogin && (
@@ -252,7 +269,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  className={inputClass}
                   placeholder="you@example.com"
                 />
               </div>
@@ -266,7 +283,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  className={inputClass}
                 />
               </div>
               <button
@@ -280,7 +297,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                 <button
                   type="button"
                   onClick={() => switchMode('forgot')}
-                  className="text-xs font-semibold underline decoration-[#FF2E63]/60 text-[#0F3D40]/80 hover:text-[#FF2E63]"
+                  className="text-xs font-semibold underline decoration-[#FF2E63]/60 text-[#0F3D40]/80 hover:text-[#FF2E63] dark:text-[#A6E3E9]/80"
                 >
                   Forgot password?
                 </button>
@@ -300,7 +317,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  className={inputClass}
                 />
               </div>
               <div>
@@ -314,7 +331,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  className={inputClass}
                 />
               </div>
               <div>
@@ -328,10 +345,10 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   minLength={8}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  className={inputClass}
                 />
               </div>
-              <p className="text-xs text-[#0F3D40]/75">
+              <p className="text-xs text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
                 Timezone detected for daily morning digests: <span className="font-bold">{detectedTz}</span>
               </p>
               <button
@@ -346,7 +363,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
 
           {mode === 'verify-otp' && (
             <form onSubmit={handleVerifyOtp} className="space-y-4">
-              <p className="text-sm text-[#0F3D40]/85">
+              <p className="text-sm text-[#0F3D40]/85 dark:text-[#CBEFF2]">
                 Enter the 6-digit verification code sent to <span className="font-bold">{email}</span>. Expires in 10 minutes (check spam if missing).
               </p>
               <div>
@@ -361,7 +378,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   required
                   value={otp}
                   onChange={(e) => setOtp(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-center text-xl font-bold tracking-widest text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  className="h-11 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-center text-xl font-bold tracking-widest text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10 dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD]"
                   placeholder="000000"
                 />
               </div>
@@ -390,7 +407,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
 
           {mode === 'forgot' && (
             <form onSubmit={handleForgot} className="space-y-4">
-              <p className="text-sm text-[#0F3D40]/85">
+              <p className="text-sm text-[#0F3D40]/85 dark:text-[#CBEFF2]">
                 Enter your email to receive a 6-digit password reset code.
               </p>
               <div>
@@ -403,7 +420,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10"
+                  className={inputClass}
                 />
               </div>
               <button
@@ -435,7 +452,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   required
                   value={otp}
                   onChange={(e) => setOtp(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-center text-lg font-bold tracking-widest text-[#0F3D40]"
+                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-center text-lg font-bold tracking-widest text-[#0F3D40] dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD]"
                 />
               </div>
               <div>
@@ -449,7 +466,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   minLength={8}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40]"
+                  className={inputClass}
                 />
               </div>
               <div>
@@ -463,7 +480,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
                   minLength={8}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-[#A6E3E9] bg-white px-4 text-sm text-[#0F3D40]"
+                  className={inputClass}
                 />
               </div>
               <button
@@ -478,7 +495,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
         </div>
       </div>
 
-      <p className="mt-6 max-w-md text-center text-xs text-[#0F3D40]/75">
+      <p className="mt-6 max-w-md text-center text-xs text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
         Notes are processed by Google&apos;s Gemini API for embeddings and summaries.
       </p>
     </div>

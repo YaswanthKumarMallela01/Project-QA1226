@@ -3,7 +3,7 @@ ifeq ($(OS),)
   PYTHON := .venv/bin/python
 endif
 
-.PHONY: setup up down backup verify-backup restore status reindex test verify-data
+.PHONY: setup up down backup sync-offsite verify-backup restore status reindex test verify-data
 
 setup:
 	$(PYTHON) scripts/setup.py
@@ -16,6 +16,9 @@ down:
 
 backup:
 	$(PYTHON) scripts/backup.py
+
+sync-offsite:
+	$(PYTHON) scripts/sync_offsite.py
 
 verify-backup:
 	$(PYTHON) scripts/verify_backup.py

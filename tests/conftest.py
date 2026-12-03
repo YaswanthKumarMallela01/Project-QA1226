@@ -65,6 +65,7 @@ def test_db_url() -> str:
     os.environ["BACKUP_CONFIRM_PASSPHRASE_SAVED"] = "true"
     tmp_backup = tempfile.mkdtemp(prefix="qa1226_test_backups_")
     os.environ["BACKUP_DIR"] = tmp_backup
+    os.environ["BACKUP_OFFSITE_DIR"] = ""
     get_settings.cache_clear()
     reset_engine(url)
     return url

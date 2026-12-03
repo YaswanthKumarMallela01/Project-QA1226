@@ -138,6 +138,7 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page.get_by_role("link", name="Recall").click()
             history_pane = page.get_by_test_id("recall-history")
             history_pane.wait_for(state="visible", timeout=5000)
+            history_pane.locator("li").first.wait_for(state="visible", timeout=5000)
             assert history_pane.locator("li").count() == 2
             assert "systems and consistency" in history_pane.inner_text()
             assert "levl of your systms" in history_pane.inner_text()
@@ -154,13 +155,34 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
                 state="visible", timeout=5000
             )
 
-            # Simulating closing the tab and reopening the link in a fresh tab (no sessionStorage) clears Capture & Recall views
+            # Simulating closing the tab and reopening in a fresh tab (no sessionStorage):
+            # Capture draft/session cards reset cleanly, while account Recall Search History persists from PostgreSQL!
             page2 = context.new_page()
             page2.goto(base_url, wait_until="networkidle")
             assert page2.get_by_text("Captured in this session").count() == 0
             page2.get_by_role("link", name="Recall").click()
-            page2.get_by_test_id("recall-history").wait_for(state="visible", timeout=5000)
-            assert page2.get_by_test_id("recall-history").locator("li").count() == 0
+            history_pane2 = page2.get_by_test_id("recall-history")
+            history_pane2.wait_for(state="visible", timeout=5000)
+            history_pane2.locator("li").first.wait_for(state="visible", timeout=5000)
+            assert history_pane2.locator("li").count() == 2
+
+            # Delete one persisted history entry and reload -> deletion persists in PostgreSQL
+            page2.get_by_label('Remove query "levl of your systms" from history').click()
+            page2.wait_for_function(
+                "() => document.querySelectorAll('[data-testid=\"recall-history\"] li').length === 1",
+                timeout=5000,
+            )
+            page2.reload(wait_until="networkidle")
+            page2.get_by_test_id("recall-history").locator("li").first.wait_for(state="visible", timeout=5000)
+            assert page2.get_by_test_id("recall-history").locator("li").count() == 1
+
+            # Verify Dark Mode toggle updates <html>.dark and persists across page reload
+            page2.get_by_label("Toggle dark mode").click()
+            assert "dark" in (page2.locator("html").get_attribute("class") or "")
+            page2.reload(wait_until="networkidle")
+            assert "dark" in (page2.locator("html").get_attribute("class") or "")
+            page2.get_by_label("Toggle dark mode").click()
+            assert "dark" not in (page2.locator("html").get_attribute("class") or "")
             page2.close()
 
             # 5. Memory Map & Profile verification

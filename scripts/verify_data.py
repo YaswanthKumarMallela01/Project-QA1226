@@ -20,7 +20,7 @@ def verify_data_integrity() -> dict[str, object]:
     counts: dict[str, int] = {}
 
     with engine.connect() as conn:
-        for tbl in ("users", "notes", "note_chunks", "note_revisions", "entities", "note_entities", "digest_logs", "backup_records"):
+        for tbl in ("users", "notes", "note_chunks", "note_revisions", "entities", "note_entities", "recall_history", "digest_logs", "backup_records"):
             counts[tbl] = int(conn.execute(text(f"SELECT COUNT(*) FROM public.{tbl}")).scalar_one())
 
         active_notes = int(conn.execute(text("SELECT COUNT(*) FROM public.notes WHERE deleted_at IS NULL")).scalar_one())

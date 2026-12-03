@@ -5,6 +5,7 @@ import type {
   Note,
   NoteFacets,
   NoteRevision,
+  RecallHistoryItem,
   RecallResponse,
   SocialLink,
   UserInfo,
@@ -262,11 +263,24 @@ export const api = {
     scope_type?: string | null;
     scope_value?: string | null;
     scope_note_id?: string | null;
+    scope_label?: string | null;
   }): Promise<RecallResponse> {
     return apiFetch('/api/recall', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  getRecallHistory(): Promise<{ items: RecallHistoryItem[] }> {
+    return apiFetch('/api/recall/history');
+  },
+
+  deleteRecallHistoryItem(historyId: string): Promise<{ deleted: boolean }> {
+    return apiFetch(`/api/recall/history/${historyId}`, { method: 'DELETE' });
+  },
+
+  clearRecallHistory(): Promise<{ cleared: number }> {
+    return apiFetch('/api/recall/history', { method: 'DELETE' });
   },
 
   getMap(params?: {

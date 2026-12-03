@@ -8,11 +8,11 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.models import Note, NoteChunk, NoteEntity, Entity, User
+from app.models import Entity, Note, NoteChunk, NoteEntity, RecallHistory, User
 from app.services.enrichment import check_and_consume_ai_call
 from app.services.gemini_client import (
     GeminiProvider,
@@ -399,6 +399,120 @@ def _compute_heuristic_confidence(score: float, sig: dict[str, Any]) -> tuple[st
     return "low", "Weak overlap; shown as a possible lead."
 
 
+def _note_human_label(note: Note, tz_name: str) -> str:
+    title = (note.title or "").strip()
+    if title:
+        return f'"{title}"'
+    saved = _format_local_dt(note.created_at, tz_name) or "earlier"
+    return f"memory from {saved}"
+
+
+def _sanitize_uuid_references(
+    text_val: str | None,
+    notes_map: dict[str, Note],
+    tz_name: str,
+) -> str:
+    if not text_val:
+        return ""
+    out = text_val
+    for nid, note in notes_map.items():
+        label = _note_human_label(note, tz_name)
+        out = re.sub(
+            rf"(?i)\bnotes?(?:_id|\s+id)?\s*[:=]?\s*\(?\s*{re.escape(nid)}\s*\)?",
+            f"note {label}",
+            out,
+        )
+        out = re.sub(rf"\(?\s*{re.escape(nid)}\s*\)?", label, out)
+    # Catch any stray UUID hashes that weren't directly in notes_map
+    out = re.sub(
+        r"(?i)\bnotes?(?:_id|\s+id)?\s*[:=]?\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+        "saved memory",
+        out,
+    )
+    out = re.sub(
+        r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
+        "saved memory",
+        out,
+    )
+    return out
+
+
+def recall_history_to_dict(row: RecallHistory, tz_name: str) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "asked_at": _format_local_dt(row.created_at, tz_name) or row.created_at.isoformat(),
+        "created_at": row.created_at.isoformat(),
+        "query": row.query,
+        "scope_mode": row.scope_mode,
+        "scope_label": row.scope_label,
+        "selected_author": row.selected_author or "",
+        "selected_note_id": str(row.selected_note_id) if row.selected_note_id else "",
+        "extra_scope_type": row.extra_scope_type,
+        "extra_scope_value": row.extra_scope_value,
+        "allow_general": row.allow_general,
+        "result": row.response_payload,
+    }
+
+
+def record_recall_history(
+    db: Session,
+    user: User,
+    *,
+    query: str,
+    scope_mode: str,
+    scope_label: str,
+    selected_author: str | None,
+    selected_note_id: uuid.UUID | None,
+    extra_scope_type: str | None,
+    extra_scope_value: str | None,
+    allow_general: bool,
+    response_payload: dict[str, Any],
+) -> dict[str, Any]:
+    row = RecallHistory(
+        user_id=user.id,
+        query=query,
+        scope_mode=scope_mode or "all",
+        scope_label=scope_label or "All memories",
+        selected_author=selected_author or None,
+        selected_note_id=selected_note_id,
+        extra_scope_type=extra_scope_type or None,
+        extra_scope_value=extra_scope_value or None,
+        allow_general=allow_general,
+        response_payload=response_payload,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return recall_history_to_dict(row, user.timezone)
+
+
+def list_recall_history(db: Session, user: User, limit: int = 100) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(RecallHistory)
+        .where(RecallHistory.user_id == user.id)
+        .order_by(RecallHistory.created_at.desc())
+        .limit(limit)
+    ).scalars().all()
+    return [recall_history_to_dict(r, user.timezone) for r in rows]
+
+
+def delete_recall_history_item(db: Session, user: User, history_id: uuid.UUID) -> bool:
+    res = db.execute(
+        delete(RecallHistory).where(
+            RecallHistory.id == history_id,
+            RecallHistory.user_id == user.id,
+        )
+    )
+    db.commit()
+    return (res.rowcount or 0) > 0
+
+
+def clear_recall_history(db: Session, user: User) -> int:
+    res = db.execute(delete(RecallHistory).where(RecallHistory.user_id == user.id))
+    db.commit()
+    return int(res.rowcount or 0)
+
+
 def answer_recall_query(
     db: Session,
     user: User,
@@ -467,22 +581,33 @@ def answer_recall_query(
         llm_error = str(exc)
 
     def build_card(note: Note, confidence: str, reason: str, summary_override: str | None = None, is_closest: bool = False) -> dict[str, Any]:
+        clean_summary = _sanitize_uuid_references(
+            summary_override or note.summary or (note.raw_text[:220] + ("..." if len(note.raw_text) > 220 else "")),
+            notes_map,
+            user.timezone,
+        )
+        clean_reason = _sanitize_uuid_references(reason, notes_map, user.timezone)
         return {
             "note_id": str(note.id),
             "original_text": note.raw_text,  # Verbatim original text strictly from DB
-            "short_summary": summary_override or note.summary or (note.raw_text[:180] + ("..." if len(note.raw_text) > 180 else "")),
+            "short_summary": clean_summary,
             "author_or_speaker": note.author_or_speaker or "not recorded",
             "source_title": note.source_title or "not recorded",
             "note_type": note.note_type or "not recorded",
             "saved_at": _format_local_dt(note.created_at, user.timezone),
             "edited_at": _format_local_dt(note.updated_at, user.timezone) if note.updated_at else None,
             "confidence": confidence,
-            "confidence_reason": reason,
+            "confidence_reason": clean_reason,
             "label": "closest matches, not confirmed" if is_closest else None,
             "title": note.title,
         }
 
     if llm_plan is not None:
+        clean_gk = (
+            _sanitize_uuid_references(llm_plan.general_knowledge_addition, notes_map, user.timezone)
+            if allow_general_knowledge and llm_plan.general_knowledge_addition
+            else None
+        )
         if not llm_plan.found_strong_match:
             closest = []
             for n, sc, sig in retrieved[:3]:
@@ -495,8 +620,8 @@ def answer_recall_query(
                 "matches": [],
                 "closest_matches": closest,
                 "general_knowledge": (
-                    {"label": "Not from your memory", "text": llm_plan.general_knowledge_addition}
-                    if allow_general_knowledge and llm_plan.general_knowledge_addition
+                    {"label": "Not from your memory", "text": clean_gk}
+                    if clean_gk
                     else None
                 ),
             }
@@ -519,15 +644,17 @@ def answer_recall_query(
             conf, reason = _compute_heuristic_confidence(top_sc, top_sig)
             cards.append(build_card(top_n, conf, reason))
 
+        clean_message = _sanitize_uuid_references(llm_plan.answer_overview, notes_map, user.timezone)
+
         return {
             "status": "matched",
-            "message": llm_plan.answer_overview,
+            "message": clean_message,
             "time_filter": time_win.description if time_win else None,
             "matches": cards,
             "closest_matches": [],
             "general_knowledge": (
-                {"label": "Not from your memory", "text": llm_plan.general_knowledge_addition}
-                if allow_general_knowledge and llm_plan.general_knowledge_addition
+                {"label": "Not from your memory", "text": clean_gk}
+                if clean_gk
                 else None
             ),
         }
@@ -552,9 +679,10 @@ def answer_recall_query(
             "llm_degraded": llm_error is not None,
         }
 
+    titles_summary = ", ".join(_note_human_label(n, user.timezone) for n, _, _ in retrieved[:3])
     return {
         "status": "matched",
-        "message": "Here are the closest matching memories from your notes.",
+        "message": f"Here are the closest matching memories from your notes ({titles_summary}).",
         "time_filter": time_win.description if time_win else None,
         "matches": cards,
         "closest_matches": [],

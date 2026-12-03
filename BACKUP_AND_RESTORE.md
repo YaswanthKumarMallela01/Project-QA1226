@@ -38,7 +38,7 @@ To protect against hardware failure, theft, or accidental `docker volume prune`,
    ```env
    BACKUP_OFFSITE_DIR=D:\AI Gen Projects\Project -QA1226\backups_offsite
    ```
-   *(If you keep `BACKUP_OFFSITE_DIR=G:\My Drive\Project-QA1226-Backups` in Stream mode, run `.\.venv\Scripts\python.exe scripts\backup.py` on Windows host whenever you want a backup pushed straight into `G:\My Drive`.)*
+   *(If you keep `BACKUP_OFFSITE_DIR=G:\My Drive\Project-QA1226-Backups` in Stream mode, run `make sync-offsite` or `.\.venv\Scripts\python.exe scripts\sync_offsite.py` on Windows host after capturing notes to mirror and SHA-256-verify new local backups straight into `G:\My Drive`, or run `.\.venv\Scripts\python.exe scripts\backup.py`.)*
 4. Restart with `docker compose up -d` and run `.\.venv\Scripts\python.exe scripts\status.py` (and `curl http://localhost:8000/health`) to confirm `"offsite_configured": true`.
 
 ---

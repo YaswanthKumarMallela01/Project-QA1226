@@ -472,3 +472,124 @@ def test_gemini_model_fallback_on_504_timeout_and_hedging(monkeypatch):
     assert res3.title == "Hedge Won"
     assert elapsed < 0.4
     assert "gemini-3.5-flash-lite" in hedge_calls
+
+
+def test_recall_uuid_sanitization_to_human_titles(db_session):
+    import re
+
+    user = _create_user(db_session, email="titles@qa1226.test")
+    n1 = create_note_raw(db_session, user, "I noticed my pride gets in the way when answering questions.")
+    n1.title = "Humble Self-Reflection"
+    n2 = create_note_raw(db_session, user, "Dopamine discipline keeps me focused on building useful habits.")
+    n2.title = "Dopamine & Habit Focus"
+    db_session.commit()
+
+    gem_seed = FakeGeminiProvider(fail=False)
+    for note in (n1, n2):
+        note.manual_overrides = {"title": True}
+        db_session.commit()
+        enrich_note(db_session, note.id, provider=gem_seed)
+
+    class LeakyUuidProvider(FakeGeminiProvider):
+        def answer_recall(self, query, candidates, *, allow_general_knowledge=False):
+            c0 = candidates[0]
+            c1 = candidates[1] if len(candidates) > 1 else c0
+            return RecallAnswerSchema(
+                found_strong_match=True,
+                answer_overview=(
+                    f"In note {c0['id']}, you reflect candidly on humility. "
+                    f"In note {c1['id']}, you connect dopamine discipline with productive work. "
+                    "Unrelated orphan ref 123e4567-e89b-12d3-a456-426614174000 should also vanish."
+                ),
+                citations=[
+                    RecallCitationPlan(
+                        note_id=str(c0["id"]),
+                        confidence="high",
+                        confidence_reason=f"Matched note {c0['id']} strongly.",
+                        short_summary=f"Summary referencing {c0['id']} directly.",
+                    ),
+                    RecallCitationPlan(
+                        note_id=str(c1["id"]),
+                        confidence="medium",
+                        confidence_reason=f"Related to {c1['id']}.",
+                        short_summary="Tracks dopamine discipline habits.",
+                    ),
+                ],
+                general_knowledge_addition=None,
+            )
+
+    res = answer_recall_query(
+        db_session,
+        user,
+        "what do my notes say about humility and dopamine?",
+        provider=LeakyUuidProvider(),
+    )
+    uuid_re = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
+    assert res["status"] == "matched"
+    assert not uuid_re.search(res["message"]), f"Raw UUID leaked into message: {res['message']}"
+    assert "Humble Self-Reflection" in res["message"]
+    assert "Dopamine & Habit Focus" in res["message"]
+    for m in res["matches"]:
+        assert not uuid_re.search(m["confidence_reason"]), f"UUID leaked into confidence_reason: {m}"
+        assert not uuid_re.search(m["short_summary"]), f"UUID leaked into short_summary: {m}"
+
+
+def test_recall_history_account_persistence_and_user_isolation(db_session):
+    u1 = _create_user(db_session, email="hist1@example.com")
+    u2 = _create_user(db_session, email="hist2@example.com")
+    n1 = create_note_raw(db_session, u1, "James Clear explains that clear systems outlast bursts of motivation.")
+    n1.title = "Systems Outlast Motivation"
+    n1.manual_overrides = {"title": True}
+    db_session.commit()
+    gem = FakeGeminiProvider(fail=False)
+    enrich_note(db_session, n1.id, provider=gem)
+    set_gemini_provider_override(gem)
+
+    app = create_app()
+    try:
+        with TestClient(app) as c1, TestClient(app) as c2:
+            r_login1 = c1.post("/api/auth/login", json={"email": "hist1@example.com", "password": "StrongPass123!"})
+            assert r_login1.status_code == 200
+            csrf1 = {"X-CSRF-Token": c1.cookies["qa1226_csrf"]}
+
+            r_login2 = c2.post("/api/auth/login", json={"email": "hist2@example.com", "password": "StrongPass123!"})
+            assert r_login2.status_code == 200
+            csrf2 = {"X-CSRF-Token": c2.cookies["qa1226_csrf"]}
+
+            r_q1 = c1.post(
+                "/api/recall",
+                json={"query": "systems and motivation", "scope_label": "All memories"},
+                headers=csrf1,
+            )
+            assert r_q1.status_code == 200
+            body1 = r_q1.json()
+            assert body1["history_item"]["query"] == "systems and motivation"
+            hist1_id = body1["history_item"]["id"]
+
+            r_q2 = c1.post(
+                "/api/recall",
+                json={"query": "what did James Clear say?", "scope_type": "author", "scope_value": "James Clear"},
+                headers=csrf1,
+            )
+            assert r_q2.status_code == 200
+
+            # Listed in newest-first order for user 1 across fresh requests
+            hist_list = c1.get("/api/recall/history")
+            assert hist_list.status_code == 200
+            items = hist_list.json()["items"]
+            assert [i["query"] for i in items] == ["what did James Clear say?", "systems and motivation"]
+            assert items[0]["scope_label"] == "Author: James Clear"
+
+            # User 2 sees empty history and CANNOT delete user 1's history item
+            assert c2.get("/api/recall/history").json()["items"] == []
+            assert c2.delete(f"/api/recall/history/{hist1_id}", headers=csrf2).status_code == 404
+
+            # User 1 deletes one item, other remains; then Clear all empties it
+            assert c1.delete(f"/api/recall/history/{hist1_id}", headers=csrf1).status_code == 200
+            remaining = c1.get("/api/recall/history").json()["items"]
+            assert [i["query"] for i in remaining] == ["what did James Clear say?"]
+
+            assert c1.delete("/api/recall/history", headers=csrf1).status_code == 200
+            assert c1.get("/api/recall/history").json()["items"] == []
+    finally:
+        set_gemini_provider_override(None)

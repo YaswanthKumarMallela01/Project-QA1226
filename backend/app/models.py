@@ -276,3 +276,27 @@ class BackupRecord(Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     tier: Mapped[str] = mapped_column(String(32), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, index=True)
+
+
+class RecallHistory(Base):
+    __tablename__ = "recall_history"
+    __table_args__ = (Index("ix_recall_history_user_created", "user_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    scope_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="all")
+    scope_label: Mapped[str] = mapped_column(Text, nullable=False, default="All memories")
+    selected_author: Mapped[str | None] = mapped_column(Text, nullable=True)
+    selected_note_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("notes.id", ondelete="SET NULL"), nullable=True
+    )
+    extra_scope_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    extra_scope_value: Mapped[str | None] = mapped_column(Text, nullable=True)
+    allow_general: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    response_payload: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

@@ -70,10 +70,6 @@ function makeCompletedStages(note: Note): Record<string, StageItemState> {
   };
 }
 
-/**
- * Detect first-person self-authorship ("I", "i", "my", "me", "I'm", "myself", etc.)
- * outside quoted speech so personal thoughts auto-tag the account owner without modifying backend prompts.
- */
 function detectFirstPersonSignal(rawText: string): boolean {
   const withoutQuotes = rawText
     .replace(/["“][^"”\n]*["”]/g, ' ')
@@ -194,7 +190,6 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       ? ownerName
       : undefined;
 
-  // Mirror Capture session state into sessionStorage (persists across tab switches, clears when browser tab closes)
   useEffect(() => {
     try {
       const payload: CaptureSessionState = {
@@ -265,7 +260,6 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     [loadFacets, onNoteSaved, upsertSessionNote],
   );
 
-  // Sync session cards & resume progress if returning to Capture in the same tab session
   useEffect(() => {
     textareaRef.current?.focus();
     loadFacets();
@@ -299,7 +293,6 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fast safety poll while processing so UI never stalls
   useEffect(() => {
     if (!processing || !activeNoteId) return;
     const idToPoll = activeNoteId;
@@ -332,7 +325,6 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     };
   }, [processing, activeNoteId, finishWithNote, upsertSessionNote]);
 
-  // Global "/" shortcut focuses the writing box when not typing in another field
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== '/') return;
@@ -365,7 +357,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         window.localStorage.removeItem(draftKey);
       }
     } catch {
-      // Ignore storage quota or private browsing errors
+      // Ignore storage errors
     }
   };
 
@@ -581,41 +573,40 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   const completedCount = STAGES.filter((s) => stageStates[s]?.status === 'completed').length;
   const progressPct = Math.round((completedCount / STAGES.length) * 100);
 
+  const fieldClass =
+    'h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD]';
+
   return (
     <div className="mx-auto max-w-6xl space-y-8">
-      {/* Top workspace grid: Composer aligns cleanly beside Live RAG Pipeline when active */}
       <div
         className={`grid grid-cols-1 gap-6 items-start ${
           pipelineVisible ? 'lg:grid-cols-12' : 'max-w-4xl mx-auto'
         }`}
       >
         <section
-          className={`surface-card rounded-3xl border border-[#A6E3E9] p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] ${
+          className={`surface-card rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] ${
             pipelineVisible ? 'lg:col-span-7' : ''
           }`}
         >
-          {/* Aligned Header Row */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60 dark:border-[#1B4B52]">
             <div className="flex items-center gap-2.5">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[#FF2E63]/12 text-[#FF2E63]">
                 <Sparkles className="h-4 w-4" />
               </span>
-              <div>
-                <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40]">
-                  Capture a memory
-                </h1>
-              </div>
+              <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-[#E3FDFD]">
+                Capture a memory
+              </h1>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#0F3D40]/70">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#0F3D40]/70 dark:text-[#A6E3E9]/70">
               <span className="inline-flex items-center gap-1">
-                <kbd className="rounded-md bg-[#E3FDFD] px-1.5 py-0.5 font-mono font-semibold border border-[#A6E3E9] text-[#0F3D40]">
+                <kbd className="rounded-md bg-[#E3FDFD] px-1.5 py-0.5 font-mono font-semibold border border-[#A6E3E9] text-[#0F3D40] dark:bg-[#0D2B30] dark:border-[#1E535A] dark:text-[#E3FDFD]">
                   /
                 </kbd>
                 focus
               </span>
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
-                <kbd className="rounded-md bg-[#E3FDFD] px-1.5 py-0.5 font-mono font-semibold border border-[#A6E3E9] text-[#0F3D40]">
+                <kbd className="rounded-md bg-[#E3FDFD] px-1.5 py-0.5 font-mono font-semibold border border-[#A6E3E9] text-[#0F3D40] dark:bg-[#0D2B30] dark:border-[#1E535A] dark:text-[#E3FDFD]">
                   Enter
                 </kbd>
                 newline
@@ -634,13 +625,12 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
               rows={6}
               onChange={(e) => updateDraft(e.target.value)}
               placeholder="Write a thought, quote, podcast insight, or idea (notes with I / i / my auto-tag as you, or fill optional details below)..."
-              className="w-full resize-y rounded-2xl border border-[#A6E3E9] bg-white p-4 text-[15px] leading-relaxed text-[#0F3D40] placeholder:text-[#0F3D40]/45 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10 shadow-2xs transition"
+              className="w-full resize-y rounded-2xl border border-[#A6E3E9] bg-white p-4 text-[15px] leading-relaxed text-[#0F3D40] placeholder:text-[#0F3D40]/45 focus:border-[#FF2E63] focus:outline-none focus:ring-4 focus:ring-[#FF2E63]/10 shadow-2xs transition dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD] dark:placeholder:text-[#A6E3E9]/45"
             />
 
-            {/* Live first-person detection feedback */}
             {autoSelfAuthor && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FF2E63]/30 bg-[#FF2E63]/5 px-3.5 py-2 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F3D40]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FF2E63]/30 bg-[#FF2E63]/5 dark:bg-[#FF2E63]/12 px-3.5 py-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#0F3D40] dark:text-[#E3FDFD]">
                   <UserCheck className="h-3.5 w-3.5 text-[#FF2E63]" />
                   First-person (&ldquo;I / my&rdquo;) detected — auto-tagging author as{' '}
                   <strong className="text-[#FF2E63]">{autoSelfAuthor}</strong>
@@ -648,7 +638,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                 <button
                   type="button"
                   onClick={() => setIgnoreAutoAuthor(true)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold text-[#0F3D40]/75 hover:bg-white transition"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold text-[#0F3D40]/75 hover:bg-white dark:text-[#A6E3E9] dark:hover:bg-[#143D44] transition"
                 >
                   <X className="h-3 w-3" /> Ignore
                 </button>
@@ -656,8 +646,8 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
             )}
 
             {firstPersonDetected && !ownerName && !manualAuthor.trim() && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FF2E63]/35 bg-[#CBF1F5]/55 px-3.5 py-2.5 text-xs">
-                <span className="font-semibold text-[#0F3D40]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FF2E63]/35 bg-[#CBF1F5]/55 dark:bg-[#0D2B30] px-3.5 py-2.5 text-xs">
+                <span className="font-semibold text-[#0F3D40] dark:text-[#E3FDFD]">
                   Detected &ldquo;I / my&rdquo; — set your name once so personal thoughts auto-tag as you:
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -666,7 +656,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                     value={quickName}
                     onChange={(e) => setQuickName(e.target.value)}
                     placeholder="Your name"
-                    className="h-8 rounded-xl border border-[#A6E3E9] bg-white px-2.5 text-xs text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none"
+                    className="h-8 rounded-xl border border-[#A6E3E9] bg-white px-2.5 text-xs text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD]"
                   />
                   <button
                     type="button"
@@ -681,12 +671,12 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
             )}
 
             {quickNameFeedback && (
-              <p className="text-xs font-semibold text-[#0F3D40] px-1">{quickNameFeedback}</p>
+              <p className="text-xs font-semibold text-[#0F3D40] dark:text-[#E3FDFD] px-1">{quickNameFeedback}</p>
             )}
 
             {showManualFields && (
-              <div className="rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/45 p-4 space-y-3">
-                <p className="text-xs text-[#0F3D40]/80">
+              <div className="rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/45 dark:border-[#1B4B52] dark:bg-[#0D2B30]/75 p-4 space-y-3">
+                <p className="text-xs text-[#0F3D40]/80 dark:text-[#A6E3E9]/80">
                   Optional: fill details if the author, source, or title isn&apos;t inside your note. Existing registered names appear in the suggestions below.
                 </p>
 
@@ -724,7 +714,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                       value={manualAuthor}
                       onChange={(e) => setManualAuthor(e.target.value)}
                       placeholder="Pick registered author or type new"
-                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                      className={fieldClass}
                     />
                     {facets.authors.length > 0 && (
                       <select
@@ -733,7 +723,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                         onChange={(e) => {
                           if (e.target.value) setManualAuthor(e.target.value);
                         }}
-                        className="mt-1.5 h-8 w-full rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 text-xs font-medium"
+                        className="mt-1.5 h-8 w-full rounded-lg border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 text-xs font-medium dark:border-[#1E535A] dark:bg-[#0C262B] dark:text-[#E3FDFD]"
                       >
                         <option value="">Choose registered author...</option>
                         {facets.authors.map((a) => (
@@ -755,7 +745,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                       value={manualTitle}
                       onChange={(e) => setManualTitle(e.target.value)}
                       placeholder="Optional custom title"
-                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                      className={fieldClass}
                     />
                   </div>
 
@@ -769,7 +759,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                       value={manualSource}
                       onChange={(e) => setManualSource(e.target.value)}
                       placeholder="Book, podcast, talk, or URL"
-                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                      className={fieldClass}
                     />
                   </div>
 
@@ -784,7 +774,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                         value={manualSourceType}
                         onChange={(e) => setManualSourceType(e.target.value)}
                         placeholder="book, podcast..."
-                        className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                        className={fieldClass}
                       />
                     </div>
                     <div>
@@ -795,7 +785,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                         id="manual-note-type"
                         value={manualNoteType}
                         onChange={(e) => setManualNoteType(e.target.value)}
-                        className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-2.5 text-sm focus:border-[#FF2E63] focus:outline-none"
+                        className={fieldClass}
                       >
                         <option value="">Auto-detect</option>
                         <option value="thought">thought</option>
@@ -817,7 +807,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                       value={manualTopics}
                       onChange={(e) => setManualTopics(e.target.value)}
                       placeholder="e.g. systems, habits"
-                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                      className={fieldClass}
                     />
                   </div>
 
@@ -829,7 +819,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                       id="manual-importance"
                       value={manualImportance}
                       onChange={(e) => setManualImportance(e.target.value)}
-                      className="h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm focus:border-[#FF2E63] focus:outline-none"
+                      className={fieldClass}
                     >
                       <option value="">Auto-score (1-5)</option>
                       {[1, 2, 3, 4, 5].map((n) => (
@@ -843,7 +833,6 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
               </div>
             )}
 
-            {/* Single docked, evenly aligned action bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -851,8 +840,8 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                   onClick={() => setShowManualFields((v) => !v)}
                   className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition ${
                     showManualFields
-                      ? 'border-[#FF2E63]/50 bg-[#FF2E63]/10 text-[#0F3D40]'
-                      : 'border-[#A6E3E9] bg-[#E3FDFD] text-[#0F3D40] hover:border-[#FF2E63]/40 hover:bg-[#CBF1F5]'
+                      ? 'border-[#FF2E63]/50 bg-[#FF2E63]/10 text-[#0F3D40] dark:text-[#E3FDFD]'
+                      : 'border-[#A6E3E9] bg-[#E3FDFD] text-[#0F3D40] hover:border-[#FF2E63]/40 hover:bg-[#CBF1F5] dark:border-[#1E535A] dark:bg-[#0D2B30] dark:text-[#E3FDFD] dark:hover:bg-[#143D44]'
                   }`}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-[#FF2E63]" />
@@ -869,7 +858,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
               </div>
 
               <div className="flex items-center gap-3 ml-auto">
-                <span className="text-xs font-semibold tabular-nums text-[#0F3D40]/60">
+                <span className="text-xs font-semibold tabular-nums text-[#0F3D40]/60 dark:text-[#A6E3E9]/65">
                   {text.length.toLocaleString()} / 10,000
                 </span>
                 <button
@@ -877,7 +866,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                   disabled={!text.trim() || saving}
                   className={`inline-flex h-10 items-center gap-2 rounded-xl px-5 text-sm font-bold transition ${
                     !text.trim() || saving
-                      ? 'bg-[#A6E3E9]/70 text-[#0F3D40]/45 cursor-not-allowed'
+                      ? 'bg-[#A6E3E9]/70 text-[#0F3D40]/45 dark:bg-[#143D44] dark:text-[#A6E3E9]/40 cursor-not-allowed'
                       : 'bg-[#FF2E63] text-white shadow-[0_6px_18px_-4px_rgba(255,46,99,0.55)] hover:bg-[#e02454]'
                   }`}
                 >
@@ -889,15 +878,14 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
           </form>
         </section>
 
-        {/* Side-by-side Live RAG Pipeline */}
         {pipelineVisible && (
           <aside
             data-testid="rag-pipeline"
             aria-live="polite"
-            className="surface-card lg:col-span-5 rounded-3xl border border-[#A6E3E9] p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] space-y-4"
+            className="surface-card lg:col-span-5 rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] space-y-4"
           >
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#A6E3E9]/60">
-              <span className="inline-flex items-center gap-2 text-sm font-extrabold text-[#0F3D40]">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#A6E3E9]/60 dark:border-[#1B4B52]">
+              <span className="inline-flex items-center gap-2 text-sm font-extrabold text-[#0F3D40] dark:text-[#E3FDFD]">
                 <Sparkles className={`h-4 w-4 text-[#FF2E63] ${processing ? 'animate-spin' : ''}`} />
                 {processing
                   ? 'RAG pipeline running live...'
@@ -916,7 +904,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
               </span>
             </div>
 
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[#CBF1F5]">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#CBF1F5] dark:bg-[#081F23]">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#71C9CE] via-[#d94d78] to-[#FF2E63] transition-all duration-150"
                 style={{ width: `${Math.max(12, progressPct)}%` }}
@@ -935,15 +923,15 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                     key={stage}
                     className={`flex items-start justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-xs transition ${
                       isRunning
-                        ? 'border-[#FF2E63]/60 bg-[#FF2E63]/5 shadow-2xs'
+                        ? 'border-[#FF2E63]/60 bg-[#FF2E63]/5 dark:bg-[#FF2E63]/12 shadow-2xs'
                         : isDone
-                          ? 'border-[#A6E3E9] bg-[#E3FDFD]/75'
-                          : 'border-[#A6E3E9]/50 bg-white/70 opacity-75'
+                          ? 'border-[#A6E3E9] bg-[#E3FDFD]/75 dark:border-[#1E535A] dark:bg-[#0D2B30]'
+                          : 'border-[#A6E3E9]/50 bg-white/70 dark:border-[#1B4B52] dark:bg-[#081F23]/60 opacity-75'
                     }`}
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <div className="font-bold text-[#0F3D40]">{stage}</div>
-                      <div className="text-[11px] leading-snug text-[#0F3D40]/75 break-words">
+                      <div className="font-bold text-[#0F3D40] dark:text-[#E3FDFD]">{stage}</div>
+                      <div className="text-[11px] leading-snug text-[#0F3D40]/75 dark:text-[#A6E3E9]/75 break-words">
                         {info.detail}
                       </div>
                     </div>
@@ -952,10 +940,10 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                         isDone
                           ? 'bg-[#FF2E63] text-white shadow-2xs'
                           : isRunning
-                            ? 'border border-[#FF2E63]/50 bg-white text-[#FF2E63]'
+                            ? 'border border-[#FF2E63]/50 bg-white text-[#FF2E63] dark:bg-[#143D44]'
                             : isPending
                               ? 'border border-[#FF2E63]/35 bg-[#FF2E63]/10 text-[#FF2E63]'
-                              : 'bg-[#CBF1F5]/80 text-[#0F3D40]/65'
+                              : 'bg-[#CBF1F5]/80 text-[#0F3D40]/65 dark:bg-[#143D44] dark:text-[#A6E3E9]/65'
                       }`}
                     >
                       {isDone ? (
@@ -982,20 +970,19 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         )}
       </div>
 
-      {/* Session captures list */}
       {sessionNotes.length > 0 && (
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#A6E3E9]/70 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#A6E3E9]/70 dark:border-[#1B4B52] pb-3">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-[#FF2E63]" />
-              <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0F3D40]/80">
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#0F3D40]/80 dark:text-[#CBEFF2]">
                 Captured in this session ({sessionNotes.length})
               </h2>
             </div>
             <button
               type="button"
               onClick={clearSessionDisplay}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-3 py-1.5 text-xs font-bold text-[#0F3D40] hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-3 py-1.5 text-xs font-bold text-[#0F3D40] hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-[#1E535A] dark:bg-[#0D2B30] dark:text-[#E3FDFD] transition"
               title="Hides cards from Capture view only; all notes remain safely saved in Notes."
             >
               <X className="h-3.5 w-3.5" />

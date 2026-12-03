@@ -12,7 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.models import Note, NoteChunk, NoteRevision, User
+from app.models import Note, NoteChunk, NoteRevision, RecallHistory, User
 from app.services.backup import newest_verified_backup
 from app.services.chunking import chunk_note_text
 from app.services.enrichment import cleanup_orphan_entities, note_to_dict, sync_note_entities
@@ -499,6 +499,13 @@ def export_user_data_zip(db: Session, user: User) -> bytes:
             .order_by(NoteRevision.created_at.asc())
         ).scalars().all()
     )
+    recall_rows = list(
+        db.execute(
+            select(RecallHistory)
+            .where(RecallHistory.user_id == user.id)
+            .order_by(RecallHistory.created_at.desc())
+        ).scalars().all()
+    )
     revs_by_note: dict[str, list[dict[str, Any]]] = {}
     for r in revs:
         nid = str(r.note_id)
@@ -530,6 +537,18 @@ def export_user_data_zip(db: Session, user: User) -> bytes:
                 "revisions": revs_by_note.get(str(n.id), []),
             }
             for n in notes
+        ],
+        "recall_history": [
+            {
+                "id": str(rh.id),
+                "query": rh.query,
+                "scope_mode": rh.scope_mode,
+                "scope_label": rh.scope_label,
+                "allow_general": rh.allow_general,
+                "response_payload": rh.response_payload,
+                "created_at": rh.created_at.isoformat(),
+            }
+            for rh in recall_rows
         ],
     }
 

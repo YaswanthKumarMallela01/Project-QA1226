@@ -23,6 +23,7 @@ def main() -> int:
 
     print("=== PROJECT -QA1226 STATUS ===")
     print(f"Environment     : {cfg.app_env}")
+    print(f"AI provider     : {cfg.active_ai_provider} (chat={cfg.active_chat_model}, embed={cfg.active_embed_model})")
     print(f"Database healthy: {ok}" + (f" ({err})" if err else ""))
     print(f"Offsite backup  : {cfg.offsite_path if offsite_ok else 'WARNING: NOT CONFIGURED'}")
     if newest:

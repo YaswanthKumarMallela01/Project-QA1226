@@ -26,12 +26,18 @@ def main() -> int:
         description="Resumable, rate-limit-aware reindex of embeddings, metadata, and entities from raw note text."
     )
     parser.add_argument("--force", action="store_true", help="Re-embed and re-extract even already-completed notes.")
+    parser.add_argument(
+        "--embeddings-only",
+        action="store_true",
+        help="Rebuild chunk vectors only without overwriting extracted note metadata.",
+    )
     parser.add_argument("--sleep", type=float, default=0.5, help="Pause in seconds between notes to respect rate limits.")
     parser.add_argument("--user-id", help="Optional specific user UUID to reindex.")
     args = parser.parse_args()
 
     configure_logging()
     cfg = get_settings()
+    target_embed_model = cfg.active_embed_model
     factory = get_session_factory()
     db = factory()
     reindexed = 0
@@ -51,7 +57,7 @@ def main() -> int:
                 )
                 if chunks and all(
                     c.embedding is not None
-                    and c.embedding_model == cfg.gemini_embed_model
+                    and c.embedding_model == target_embed_model
                     and c.embedding_dim == cfg.gemini_embed_dim
                     for c in chunks
                 ):
@@ -72,7 +78,13 @@ def main() -> int:
                 db.commit()
 
             try:
-                enrich_note(db, note.id, settings=cfg, emit_progress=False)
+                enrich_note(
+                    db,
+                    note.id,
+                    settings=cfg,
+                    emit_progress=False,
+                    skip_extraction=args.embeddings_only and note.enrichment_status == "completed",
+                )
                 if note.enrichment_status == "completed":
                     reindexed += 1
                 else:

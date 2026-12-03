@@ -252,11 +252,11 @@ def hybrid_retrieve_notes(
         scope_note_id=scope_note_id,
     )
 
-    # 1. Vector signal
+    # 1. Vector signal (scoped to matching embedding model + dimensionality)
     vector_ranked: list[tuple[uuid.UUID, float]] = []
     try:
         check_and_consume_ai_call(db, user, calls=1, settings=cfg)
-        q_vec, _model, q_dim = gem.embed_text(query, task_type="RETRIEVAL_QUERY")
+        q_vec, q_model, q_dim = gem.embed_text(query, task_type="RETRIEVAL_QUERY")
         dist_expr = NoteChunk.embedding.cosine_distance(q_vec)
         vec_rows = db.execute(
             select(NoteChunk.note_id, func.min(dist_expr).label("min_dist"))
@@ -265,6 +265,7 @@ def hybrid_retrieve_notes(
                 *base_filters,
                 NoteChunk.user_id == user.id,
                 NoteChunk.embedding.is_not(None),
+                NoteChunk.embedding_model == q_model,
                 NoteChunk.embedding_dim == q_dim,
             )
             .group_by(NoteChunk.note_id)
@@ -275,7 +276,7 @@ def hybrid_retrieve_notes(
             sim = max(0.0, 1.0 - float(min_dist or 1.0))
             vector_ranked.append((nid, sim))
     except GeminiUnavailableError as exc:
-        logger.warning("Vector search skipped due to Gemini unavailability: %s", exc)
+        logger.warning("Vector search skipped due to AI unavailability: %s", exc)
         db.rollback()
 
     # 2. Full-text search ('simple' config for multilingual text)

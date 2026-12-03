@@ -593,3 +593,102 @@ def test_recall_history_account_persistence_and_user_isolation(db_session):
             assert c1.get("/api/recall/history").json()["items"] == []
     finally:
         set_gemini_provider_override(None)
+
+
+def test_ollama_provider_streaming_and_local_ngram_embeddings(monkeypatch):
+    import json
+    from contextlib import contextmanager
+    import httpx
+    from app.services.gemini_client import (
+        OllamaProvider,
+        compute_local_ngram_embedding,
+        get_gemini_provider,
+        _OLLAMA_AUTO_EMBED_CACHE,
+    )
+
+    _OLLAMA_AUTO_EMBED_CACHE.clear()
+    cfg = Settings(
+        ai_provider="ollama",
+        gemini_api_key="",
+        ollama_base_url="http://127.0.0.1:11434",
+        ollama_chat_model="gemma4:latest",
+    )
+    assert cfg.active_ai_provider == "ollama"
+    assert cfg.active_chat_model == "gemma4:latest"
+    provider = get_gemini_provider(cfg)
+    assert isinstance(provider, OllamaProvider)
+
+    # Local signed n-gram vectors align closer phrases cleanly with zero network calls
+    v1, m1, d1 = compute_local_ngram_embedding("James Clear habit systems compound daily", dim=768)
+    v2, _, _ = compute_local_ngram_embedding("Systems for daily habits", dim=768)
+    v3, _, _ = compute_local_ngram_embedding("Quantum chromodynamics lattice equations", dim=768)
+    assert m1 == "local-ngram-768" and d1 == 768
+    sim_related = sum(a * b for a, b in zip(v1, v2))
+    sim_unrelated = sum(a * b for a, b in zip(v1, v3))
+    assert sim_related > sim_unrelated
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload)
+
+        def json(self):
+            return self._payload
+
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda *a, **kw: FakeResp(200, {"models": [{"name": "gemma4:latest"}]}),
+    )
+    emb_vec, emb_model, emb_dim = provider.embed_text("Atomic habits systems")
+    assert emb_model == "local-ngram-768"
+    assert emb_dim == 768
+    assert len(emb_vec) == 768
+
+    stream_lines = [
+        json.dumps({"message": {"thinking": "Noting author James Clear..."}, "done": False}),
+        json.dumps({"message": {"content": '{"title":"Habit Systems","summary":"Systems win.",'}, "done": False}),
+        json.dumps(
+            {
+                "message": {
+                    "content": '"note_type":"quote","author_or_speaker":"James Clear","source_title":"Atomic Habits","source_type":"book","topics":["Habits"],"tags":["systems"],"importance":0,"importance_reason":"Key quote"}'
+                },
+                "done": False,
+            }
+        ),
+        json.dumps({"done": True, "done_reason": "stop", "eval_count": 48, "prompt_eval_count": 32, "eval_duration": 2_000_000_000, "load_duration": 50_000_000}),
+    ]
+
+    class FakeStreamResponse:
+        status_code = 200
+
+        def iter_lines(self):
+            return iter(stream_lines)
+
+    @contextmanager
+    def fake_stream(*args, **kwargs):
+        yield FakeStreamResponse()
+
+    monkeypatch.setattr(httpx, "stream", fake_stream)
+    events: list[dict] = []
+    extracted = provider.extract_note_metadata_stream(
+        "From James Clear's Atomic Habits: Systems win.",
+        on_event=events.append,
+    )
+    assert extracted.title == "Habit Systems"
+    assert extracted.author_or_speaker == "James Clear"
+    assert extracted.source_title == "Atomic Habits"
+    assert extracted.importance == 3  # 0 clamped safely to default 3
+    assert any(e.get("phase") == "done" and e.get("tokens") == 48 for e in events)
+    assert any("Habit Systems" in str(e.get("stream_text") or "") for e in events)
+
+    # Connection error maps cleanly to GeminiUnavailableError so Save-First keeps raw note pending
+    @contextmanager
+    def broken_stream(*args, **kwargs):
+        raise httpx.ConnectError("Connection refused")
+        yield
+
+    monkeypatch.setattr(httpx, "stream", broken_stream)
+    with pytest.raises(GeminiUnavailableError, match="Cannot reach local Ollama"):
+        provider.extract_note_metadata("Still safely saved.")

@@ -188,7 +188,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
 
       <footer className="border-t border-[#A6E3E9]/80 bg-white/65 dark:border-[#1B4B52] dark:bg-[#071A1D]/85 py-4 text-center text-xs text-[#0F3D40]/75 dark:text-[#A6E3E9]/70 px-4">
         <p className="max-w-4xl mx-auto">
-          Notes are processed by Google&apos;s Gemini API for embeddings and summaries. Signed in as{' '}
+          100% private local-first vault · AI runs locally via Ollama (Gemma 4) — zero external API calls. Signed in as{' '}
           <span className="font-bold text-[#0F3D40] dark:text-[#E3FDFD]">{user.name || user.email}</span> ({user.timezone}).
           {' · '}
           <button

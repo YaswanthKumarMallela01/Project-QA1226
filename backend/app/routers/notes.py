@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.db import get_db
 from app.deps import get_current_user, require_csrf
 from app.models import Note, User
@@ -99,13 +100,17 @@ def capture_note(
         raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code})
 
     if not payload.defer_enrichment:
+        cfg = get_settings()
         progress_bus.publish(
             str(note.id),
             {
                 "stage": "Saving",
                 "status": "completed",
                 "note_id": str(note.id),
+                "provider": cfg.active_ai_provider,
+                "model": cfg.active_chat_model,
                 "detail": f"Raw note committed with SHA-256 checksum ({len(note.raw_text):,} chars).",
+                "trace_line": f"[postgres] COMMIT notes + note_revisions (id={str(note.id)[:8]}, sha256={note.raw_checksum[:12]}..., ver={note.version})",
             },
         )
         background_tasks.add_task(run_enrichment_background, note.id, False)

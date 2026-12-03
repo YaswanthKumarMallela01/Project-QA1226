@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Cpu,
   Loader2,
   Send,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -29,10 +34,36 @@ interface StageItemState {
   detail: string;
 }
 
+interface ConsoleTraceEntry {
+  offset: string;
+  line: string;
+  level: 'info' | 'ok' | 'warn';
+}
+
+interface PipelineTelemetry {
+  provider: string;
+  model: string;
+  embedModel: string;
+  tokens: number;
+  tokPerSec: number;
+  elapsedMs: number;
+  phase: string;
+}
+
+const DEFAULT_TELEMETRY: PipelineTelemetry = {
+  provider: 'ollama',
+  model: 'gemma4:latest',
+  embedModel: 'local-ngram-768',
+  tokens: 0,
+  tokPerSec: 0,
+  elapsedMs: 0,
+  phase: 'idle',
+};
+
 const DEFAULT_STAGE_DETAILS: Record<(typeof STAGES)[number], string> = {
   Saving: 'Commit raw text & SHA-256 checksum to PostgreSQL',
-  Embedding: 'Chunk text and compute vector embeddings',
-  'Extracting details': 'Run Gemini structured extraction for author, source, title & topics',
+  Embedding: 'Chunk text and compute local vector embeddings',
+  'Extracting details': 'Run local Gemma 4 (Ollama) structured extraction for title, author, source & topics',
   'Linking to your memory map': 'Connect entities into Memory Map & search indexes',
   Stored: 'Ready for hybrid recall',
 };
@@ -95,6 +126,11 @@ interface CaptureSessionState {
   pipelineVisible: boolean;
   processing: boolean;
   stageStates: Record<string, StageItemState>;
+  consoleLogs: ConsoleTraceEntry[];
+  streamText: string;
+  thinkingTail: string;
+  telemetry: PipelineTelemetry;
+  showDevConsole: boolean;
   showManualFields: boolean;
   manualAuthor: string;
   manualTitle: string;
@@ -118,6 +154,9 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   const retryTimerRef = useRef<number | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const esRef = useRef<EventSource | null>(null);
+  const runStartMsRef = useRef<number | null>(null);
+  const traceScrollRef = useRef<HTMLDivElement | null>(null);
+  const streamScrollRef = useRef<HTMLPreElement | null>(null);
   const textRef = useRef<string>('');
 
   const readSessionState = (): Partial<CaptureSessionState> => {
@@ -177,6 +216,18 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   const [stageStates, setStageStates] = useState<Record<string, StageItemState>>(
     () => initialSession.stageStates || makeInitialStages(),
   );
+  const [consoleLogs, setConsoleLogs] = useState<ConsoleTraceEntry[]>(
+    () => initialSession.consoleLogs || [],
+  );
+  const [streamText, setStreamText] = useState<string>(initialSession.streamText || '');
+  const [thinkingTail, setThinkingTail] = useState<string>(initialSession.thinkingTail || '');
+  const [telemetry, setTelemetry] = useState<PipelineTelemetry>(
+    () => initialSession.telemetry || DEFAULT_TELEMETRY,
+  );
+  const [showDevConsole, setShowDevConsole] = useState<boolean>(
+    initialSession.showDevConsole ?? true,
+  );
+  const [liveStopwatchMs, setLiveStopwatchMs] = useState<number>(0);
   const [sessionNotes, setSessionNotes] = useState<Note[]>(() => initialSession.sessionNotes || []);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(
     initialSession.activeNoteId || null,
@@ -198,6 +249,11 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         pipelineVisible,
         processing,
         stageStates,
+        consoleLogs,
+        streamText,
+        thinkingTail,
+        telemetry,
+        showDevConsole,
         showManualFields,
         manualAuthor,
         manualTitle,
@@ -218,6 +274,11 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     pipelineVisible,
     processing,
     stageStates,
+    consoleLogs,
+    streamText,
+    thinkingTail,
+    telemetry,
+    showDevConsole,
     showManualFields,
     manualAuthor,
     manualTitle,
@@ -249,6 +310,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       if (note.enrichment_status === 'completed') {
         setStageStates(makeCompletedStages(note));
         setProcessing(false);
+        runStartMsRef.current = null;
         if (pollTimerRef.current) {
           window.clearInterval(pollTimerRef.current);
           pollTimerRef.current = null;
@@ -292,6 +354,31 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!processing) return;
+    if (!runStartMsRef.current) {
+      runStartMsRef.current = Date.now() - (telemetry.elapsedMs || 0);
+    }
+    const id = window.setInterval(() => {
+      if (runStartMsRef.current) {
+        setLiveStopwatchMs(Date.now() - runStartMsRef.current);
+      }
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [processing, telemetry.elapsedMs]);
+
+  useEffect(() => {
+    if (traceScrollRef.current) {
+      traceScrollRef.current.scrollTop = traceScrollRef.current.scrollHeight;
+    }
+  }, [consoleLogs]);
+
+  useEffect(() => {
+    if (streamScrollRef.current) {
+      streamScrollRef.current.scrollTop = streamScrollRef.current.scrollHeight;
+    }
+  }, [streamText, thinkingTail]);
 
   useEffect(() => {
     if (!processing || !activeNoteId) return;
@@ -421,6 +508,8 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       setActiveNoteId(initialNote.id);
       setPipelineVisible(true);
       setProcessing(true);
+      runStartMsRef.current = Date.now();
+      setLiveStopwatchMs(0);
 
       const init = makeInitialStages();
       init.Saving = {
@@ -429,9 +518,32 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       };
       init.Embedding = {
         status: 'in_progress',
-        detail: 'Connecting to RAG processing pipeline...',
+        detail: 'Connecting to local RAG processing pipeline...',
       };
       setStageStates(init);
+      setStreamText('');
+      setThinkingTail('');
+      setTelemetry({ ...DEFAULT_TELEMETRY, phase: 'init' });
+      setConsoleLogs([
+        {
+          offset: '+0.00s',
+          line: `[postgres] COMMIT note id=${initialNote.id.slice(0, 8)} sha256=${initialNote.raw_checksum.slice(0, 12)}... (${initialNote.raw_text.length} chars)`,
+          level: 'ok',
+        },
+        {
+          offset: '+0.01s',
+          line: `[sse] Subscribing to /api/notes/${initialNote.id.slice(0, 8)}.../stream`,
+          level: 'info',
+        },
+      ]);
+
+      const appendTrace = (offsetMs: number, line: string, level: 'info' | 'ok' | 'warn' = 'info') => {
+        const offset = `+${(Math.max(0, offsetMs) / 1000).toFixed(2)}s`;
+        setConsoleLogs((prev) => {
+          if (prev.some((entry) => entry.line === line)) return prev;
+          return [...prev.slice(-40), { offset, line, level }];
+        });
+      };
 
       try {
         const es = new EventSource(`/api/notes/${initialNote.id}/stream?start=1`, {
@@ -445,6 +557,12 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
             const stage = data.stage as string | undefined;
             const status = (data.status || 'in_progress') as StageStatus;
             const detail = data.detail as string | undefined;
+            const evMs =
+              typeof data.elapsed_ms === 'number'
+                ? data.elapsed_ms
+                : runStartMsRef.current
+                  ? Date.now() - runStartMsRef.current
+                  : 0;
 
             if (stage) {
               setStageStates((prev) => ({
@@ -455,12 +573,49 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                 },
               }));
             }
+
+            if (typeof data.trace_line === 'string' && data.trace_line) {
+              const lvl =
+                status === 'failed' || status === 'pending'
+                  ? 'warn'
+                  : status === 'completed'
+                    ? 'ok'
+                    : 'info';
+              appendTrace(evMs, data.trace_line, lvl);
+            }
+
+            if (typeof data.stream_text === 'string' && data.stream_text) {
+              setStreamText(data.stream_text);
+            }
+            if (typeof data.thinking_tail === 'string' && data.thinking_tail) {
+              setThinkingTail(data.thinking_tail);
+            }
+
+            setTelemetry((prev) => ({
+              provider: (data.provider as string) || prev.provider,
+              model: (data.model as string) || prev.model,
+              embedModel: (data.embed_model as string) || prev.embedModel,
+              tokens: typeof data.tokens === 'number' ? data.tokens : prev.tokens,
+              tokPerSec: typeof data.tokens_per_sec === 'number' ? data.tokens_per_sec : prev.tokPerSec,
+              elapsedMs:
+                typeof data.total_ms === 'number'
+                  ? data.total_ms
+                  : evMs > prev.elapsedMs
+                    ? evMs
+                    : prev.elapsedMs,
+              phase: (data.phase as string) || prev.phase,
+            }));
+
             if (data.note) {
               upsertSessionNote(data.note);
             }
             if (stage === 'Stored') {
               es.close();
               setProcessing(false);
+              if (typeof data.total_ms === 'number') {
+                setLiveStopwatchMs(data.total_ms);
+              }
+              runStartMsRef.current = null;
               if (data.note && data.note.enrichment_status === 'completed') {
                 setStageStates((prev) => ({
                   ...makeCompletedStages(data.note),
@@ -567,11 +722,19 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     setPipelineVisible(false);
     setActiveNoteId(null);
     setProcessing(false);
+    runStartMsRef.current = null;
+    setLiveStopwatchMs(0);
     setStageStates(makeInitialStages());
+    setConsoleLogs([]);
+    setStreamText('');
+    setThinkingTail('');
+    setTelemetry(DEFAULT_TELEMETRY);
   };
 
   const completedCount = STAGES.filter((s) => stageStates[s]?.status === 'completed').length;
   const progressPct = Math.round((completedCount / STAGES.length) * 100);
+  const effectiveElapsedMs = processing ? Math.max(liveStopwatchMs, telemetry.elapsedMs) : telemetry.elapsedMs;
+  const elapsedSecondsLabel = `${(effectiveElapsedMs / 1000).toFixed(1)}s`;
 
   const fieldClass =
     'h-9 w-full rounded-xl border border-[#A6E3E9] bg-white px-3 text-sm text-[#0F3D40] focus:border-[#FF2E63] focus:outline-none dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#E3FDFD]';
@@ -884,24 +1047,66 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
             aria-live="polite"
             className="surface-card lg:col-span-5 rounded-3xl border border-[#A6E3E9] dark:border-[#1D4F56] p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] space-y-4"
           >
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#A6E3E9]/60 dark:border-[#1B4B52]">
-              <span className="inline-flex items-center gap-2 text-sm font-extrabold text-[#0F3D40] dark:text-[#E3FDFD]">
-                <Sparkles className={`h-4 w-4 text-[#FF2E63] ${processing ? 'animate-spin' : ''}`} />
-                {processing
-                  ? 'RAG pipeline running live...'
-                  : stageStates.Stored?.status === 'pending'
-                    ? 'RAG pipeline paused (retry queued)'
-                    : 'RAG pipeline complete'}
-              </span>
-              <span
-                className={`rounded-full px-3 py-0.5 text-xs font-extrabold tabular-nums ${
-                  progressPct === 100
-                    ? 'bg-[#FF2E63] text-white shadow-xs'
-                    : 'bg-[#FF2E63]/12 text-[#FF2E63] border border-[#FF2E63]/35'
-                }`}
-              >
-                {progressPct}%
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#A6E3E9]/60 dark:border-[#1B4B52]">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#FF2E63]/12 text-[#FF2E63]">
+                  <Cpu className={`h-3.5 w-3.5 ${processing ? 'animate-pulse' : ''}`} />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold text-[#0F3D40] dark:text-[#E3FDFD] truncate">
+                    {processing
+                      ? 'Local RAG pipeline running...'
+                      : stageStates.Stored?.status === 'pending'
+                        ? 'RAG pipeline paused (retry queued)'
+                        : 'RAG pipeline complete'}
+                  </div>
+                  <div className="text-[10px] font-mono font-semibold text-[#0F3D40]/65 dark:text-[#71C9CE]/80 uppercase tracking-wider">
+                    {telemetry.provider} · {telemetry.model}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="rounded-full border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 py-0.5 text-[11px] font-mono font-bold text-[#0F3D40] tabular-nums dark:border-[#1E535A] dark:bg-[#081F23] dark:text-[#A6E3E9]">
+                  {elapsedSecondsLabel}
+                </span>
+                <span
+                  className={`rounded-full px-3 py-0.5 text-xs font-extrabold tabular-nums ${
+                    progressPct === 100
+                      ? 'bg-[#FF2E63] text-white shadow-xs'
+                      : 'bg-[#FF2E63]/12 text-[#FF2E63] border border-[#FF2E63]/35'
+                  }`}
+                >
+                  {progressPct}%
+                </span>
+              </div>
+            </div>
+
+            {/* Live Developer Telemetry Strip */}
+            <div className="grid grid-cols-3 gap-2 text-[11px] font-mono">
+              <div className="rounded-xl border border-[#A6E3E9]/80 bg-[#E3FDFD]/70 dark:border-[#1E535A] dark:bg-[#081F23]/80 px-2.5 py-1.5">
+                <div className="text-[9px] uppercase tracking-wider text-[#0F3D40]/60 dark:text-[#71C9CE]/70">
+                  Engine
+                </div>
+                <div className="font-bold text-[#0F3D40] dark:text-[#E3FDFD] truncate" title={telemetry.model}>
+                  {telemetry.model}
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#A6E3E9]/80 bg-[#E3FDFD]/70 dark:border-[#1E535A] dark:bg-[#081F23]/80 px-2.5 py-1.5">
+                <div className="text-[9px] uppercase tracking-wider text-[#0F3D40]/60 dark:text-[#71C9CE]/70">
+                  Streamed
+                </div>
+                <div className="font-bold text-[#0F3D40] dark:text-[#E3FDFD] tabular-nums">
+                  {telemetry.tokens} tok
+                </div>
+              </div>
+              <div className="rounded-xl border border-[#A6E3E9]/80 bg-[#E3FDFD]/70 dark:border-[#1E535A] dark:bg-[#081F23]/80 px-2.5 py-1.5">
+                <div className="text-[9px] uppercase tracking-wider text-[#0F3D40]/60 dark:text-[#71C9CE]/70">
+                  Throughput
+                </div>
+                <div className="font-bold text-[#FF2E63] tabular-nums">
+                  {telemetry.tokPerSec > 0 ? `${telemetry.tokPerSec.toFixed(1)} tok/s` : processing ? 'warming...' : '—'}
+                </div>
+              </div>
             </div>
 
             <div className="h-2 w-full overflow-hidden rounded-full bg-[#CBF1F5] dark:bg-[#081F23]">
@@ -966,6 +1171,91 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                 );
               })}
             </ol>
+
+            {/* Developer Terminal Trace & Live LLM Token Stream */}
+            <div className="overflow-hidden rounded-2xl border border-[#1B4B52] bg-[#06161A] text-[#D7F5F8] shadow-inner">
+              <div className="flex items-center justify-between gap-2 border-b border-[#163D44] bg-[#041013] px-3 py-2">
+                <div className="flex items-center gap-2 text-[11px] font-mono font-bold text-[#A6E3E9]">
+                  <span className="flex items-center gap-1">
+                    <span className="h-2 w-2 rounded-full bg-[#FF2E63]" />
+                    <span className="h-2 w-2 rounded-full bg-[#71C9CE]" />
+                    <span className="h-2 w-2 rounded-full bg-[#3A8E96]" />
+                  </span>
+                  <Terminal className="h-3.5 w-3.5 text-[#FF2E63]" />
+                  <span>Pipeline Inspector</span>
+                  {processing && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FF2E63]/20 px-2 py-0.5 text-[10px] text-[#FF7A9C]">
+                      <Activity className="h-2.5 w-2.5 animate-pulse" /> LIVE
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowDevConsole((v) => !v)}
+                  aria-label="Toggle developer inspector"
+                  className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-[#71C9CE] hover:text-white transition"
+                >
+                  {showDevConsole ? (
+                    <>
+                      Hide <ChevronUp className="h-3 w-3" />
+                    </>
+                  ) : (
+                    <>
+                      Show <ChevronDown className="h-3 w-3" />
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {showDevConsole && (
+                <div data-testid="developer-console" className="divide-y divide-[#163D44] font-mono text-[11px]">
+                  <div
+                    ref={traceScrollRef}
+                    className="max-h-36 overflow-y-auto px-3 py-2.5 space-y-1 leading-relaxed"
+                  >
+                    {consoleLogs.map((entry, i) => (
+                      <div key={i} className="flex items-start gap-2 break-words">
+                        <span className="shrink-0 text-[#5BA3AA] tabular-nums">{entry.offset}</span>
+                        <span
+                          className={
+                            entry.level === 'warn'
+                              ? 'text-[#FF85A5]'
+                              : entry.level === 'ok'
+                                ? 'text-[#7BE495]'
+                                : 'text-[#CBEFF2]'
+                          }
+                        >
+                          {entry.line}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {(streamText || thinkingTail || telemetry.phase === 'connect' || processing) && (
+                    <div className="bg-[#041114] px-3 py-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-[#71C9CE]">
+                        <span>{telemetry.model} structured JSON stream</span>
+                        <span className="text-[#88C9D0]">
+                          {streamText ? `${streamText.length} chars` : telemetry.phase === 'thinking' ? 'reasoning...' : 'awaiting tokens...'}
+                        </span>
+                      </div>
+                      {thinkingTail && !streamText && (
+                        <div className="rounded-lg border border-[#163D44] bg-[#071D22] px-2.5 py-1.5 text-[10px] text-[#7DAFB5] italic line-clamp-3">
+                          {thinkingTail}
+                        </div>
+                      )}
+                      <pre
+                        ref={streamScrollRef}
+                        className="max-h-36 overflow-y-auto whitespace-pre-wrap break-words text-[10.5px] leading-relaxed text-[#E3FDFD]"
+                      >
+                        {streamText || '// Waiting for first token from local Ollama runtime...'}
+                        {processing && <span className="inline-block ml-0.5 text-[#FF2E63] animate-pulse">▍</span>}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </aside>
         )}
       </div>

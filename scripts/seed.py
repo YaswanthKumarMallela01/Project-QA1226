@@ -403,7 +403,9 @@ def main() -> int:
 
         db.commit()
         print(f"Seeded {created} notes for demo user {DEMO_EMAIL} (password: {args.password}).")
-        print("Note: run `python scripts/reindex.py --force` with GEMINI_API_KEY configured to populate embeddings.")
+        print(
+            "Note: run `python scripts/reindex.py --embeddings-only` (or `--force`) with local Ollama running to populate embeddings."
+        )
         return 0
     finally:
         db.close()

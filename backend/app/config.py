@@ -23,7 +23,16 @@ class Settings(BaseSettings):
     postgres_db: str = "qa1226"
     database_url: str = "postgresql+psycopg://qa1226:qa1226_local_dev_password@127.0.0.1:5432/qa1226"
 
-    # Gemini
+    # Local / AI Provider (defaults to 100% local Ollama + Gemma 4; zero external API calls)
+    ai_provider: Literal["auto", "ollama", "gemini"] = "ollama"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_chat_model: str = "gemma4:latest"
+    ollama_embed_model: str = ""
+    ollama_think: bool = False
+    ollama_timeout_seconds: float = 180.0
+    ollama_keep_alive: str = "10m"
+
+    # Optional Cloud Gemini API (used only if AI_PROVIDER=gemini, or AI_PROVIDER=auto with key)
     gemini_api_key: str = ""
     gemini_chat_model: str = "gemini-3.5-flash"
     gemini_embed_model: str = "gemini-embedding-2"
@@ -94,6 +103,24 @@ class Settings(BaseSettings):
         if not p.is_absolute():
             p = PROJECT_ROOT / p
         return p
+
+    @property
+    def active_ai_provider(self) -> Literal["ollama", "gemini"]:
+        if self.ai_provider == "gemini":
+            return "gemini"
+        if self.ai_provider == "auto" and self.gemini_api_key.strip():
+            return "gemini"
+        return "ollama"
+
+    @property
+    def active_chat_model(self) -> str:
+        return self.ollama_chat_model if self.active_ai_provider == "ollama" else self.gemini_chat_model
+
+    @property
+    def active_embed_model(self) -> str:
+        if self.active_ai_provider == "ollama":
+            return self.ollama_embed_model.strip() or f"local-ngram-{self.gemini_embed_dim}"
+        return self.gemini_embed_model
 
     @property
     def cookie_secure(self) -> bool:

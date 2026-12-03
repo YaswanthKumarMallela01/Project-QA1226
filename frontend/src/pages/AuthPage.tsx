@@ -496,7 +496,7 @@ export function AuthPage({ onAuthenticated }: AuthPageProps) {
       </div>
 
       <p className="mt-6 max-w-md text-center text-xs text-[#0F3D40]/75 dark:text-[#A6E3E9]/75">
-        Notes are processed by Google&apos;s Gemini API for embeddings and summaries.
+        100% private local-first vault · AI runs locally via Ollama (Gemma 4) with zero external cloud calls.
       </p>
     </div>
   );

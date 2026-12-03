@@ -38,8 +38,9 @@ async def lifespan(_app: FastAPI):
         logging.INFO,
         "Starting Project -QA1226",
         app_env=cfg.app_env,
-        chat_model=cfg.gemini_chat_model,
-        embed_model=cfg.gemini_embed_model,
+        ai_provider=cfg.active_ai_provider,
+        chat_model=cfg.active_chat_model,
+        embed_model=cfg.active_embed_model,
         embed_dim=cfg.gemini_embed_dim,
     )
 

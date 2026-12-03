@@ -20,6 +20,9 @@ def health_check():
         "status": "ok" if db_ok else "degraded",
         "database": "ok" if db_ok else "error",
         "database_error": db_err if not db_ok and cfg.app_env != "production" else None,
+        "ai_provider": cfg.active_ai_provider,
+        "chat_model": cfg.active_chat_model,
+        "embed_model": cfg.active_embed_model,
         "offsite_configured": cfg.offsite_path is not None,
         "last_verified_backup": newest[2].isoformat() if newest else None,
     }

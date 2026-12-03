@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -54,7 +55,17 @@ class NoteProgressBus:
 
     def publish(self, note_id: str, event: dict[str, Any]) -> None:
         with self._lock:
-            self._history[note_id].append(event)
+            hist = self._history[note_id]
+            # Collapse consecutive token-stream deltas in replay history while preserving trace milestones
+            if (
+                event.get("ephemeral_delta")
+                and hist
+                and hist[-1].get("ephemeral_delta")
+                and hist[-1].get("stage") == event.get("stage")
+            ):
+                hist[-1] = event
+            else:
+                hist.append(event)
             subscribers = list(self._queues.get(note_id, []))
         for loop, q in subscribers:
             try:
@@ -237,6 +248,7 @@ def enrich_note(
     cfg = settings or get_settings()
     gem = provider or get_gemini_provider(cfg)
     nid = str(note_id)
+    run_t0 = time.monotonic()
 
     note = db.execute(select(Note).where(Note.id == note_id)).scalar_one_or_none()
     if note is None or note.deleted_at is not None:
@@ -244,12 +256,38 @@ def enrich_note(
     user = db.execute(select(User).where(User.id == note.user_id)).scalar_one()
 
     current_stage = "Saving"
+    active_provider = cfg.active_ai_provider
+    active_chat_model = cfg.active_chat_model
+    active_embed_model = cfg.active_embed_model
 
-    def emit(stage: str, status: str, detail: str | None = None, **extra: Any) -> None:
+    def elapsed_ms() -> int:
+        return int((time.monotonic() - run_t0) * 1000)
+
+    def emit(
+        stage: str,
+        status: str,
+        detail: str | None = None,
+        *,
+        trace_line: str | None = None,
+        ephemeral_delta: bool = False,
+        **extra: Any,
+    ) -> None:
         if emit_progress:
-            payload: dict[str, Any] = {"stage": stage, "status": status, "note_id": nid, **extra}
+            payload: dict[str, Any] = {
+                "stage": stage,
+                "status": status,
+                "note_id": nid,
+                "provider": active_provider,
+                "model": active_chat_model,
+                "elapsed_ms": elapsed_ms(),
+                **extra,
+            }
             if detail:
                 payload["detail"] = detail
+            if trace_line:
+                payload["trace_line"] = trace_line
+            if ephemeral_delta:
+                payload["ephemeral_delta"] = True
             progress_bus.publish(nid, payload)
 
     try:
@@ -257,10 +295,14 @@ def enrich_note(
             "Saving",
             "completed",
             f"Raw note committed with SHA-256 checksum ({len(note.raw_text):,} chars).",
+            trace_line=f"[postgres] COMMIT notes + note_revisions (id={nid[:8]}, sha256={note.raw_checksum[:12]}..., ver={note.version})",
+            checksum=note.raw_checksum[:12],
+            chars=len(note.raw_text),
         )
         note.enrichment_status = "processing"
         db.commit()
 
+        chunk_t0 = time.monotonic()
         chunks = db.execute(
             select(NoteChunk).where(NoteChunk.note_id == note.id).order_by(NoteChunk.chunk_index)
         ).scalars().all()
@@ -285,21 +327,42 @@ def enrich_note(
         emit(
             "Embedding",
             "in_progress",
-            f"Chunked into {len(chunks)} segment(s); generating {cfg.gemini_embed_dim}d vector via {cfg.gemini_embed_model}...",
+            f"Chunked into {len(chunks)} segment(s); generating {cfg.gemini_embed_dim}d vector via {active_embed_model}...",
+            trace_line=f"[chunker] Split raw_text into {len(chunks)} chunk(s) in {int((time.monotonic() - chunk_t0) * 1000)}ms",
+            chunks=len(chunks),
+            embed_model=active_embed_model,
+            embed_dim=cfg.gemini_embed_dim,
         )
+        emb_t0 = time.monotonic()
+        final_model_name = active_embed_model
+        final_dim = cfg.gemini_embed_dim
         for i, chunk in enumerate(chunks, start=1):
             check_and_consume_ai_call(db, user, calls=1, settings=cfg)
             vec, model_name, dim = gem.embed_text(chunk.chunk_text, task_type="RETRIEVAL_DOCUMENT")
             chunk.embedding = vec
             chunk.embedding_model = model_name
             chunk.embedding_dim = dim
+            final_model_name = model_name
+            final_dim = dim
             if len(chunks) > 1:
-                emit("Embedding", "in_progress", f"Embedded chunk {i}/{len(chunks)} ({dim}d)...")
+                emit(
+                    "Embedding",
+                    "in_progress",
+                    f"Embedded chunk {i}/{len(chunks)} ({dim}d via {model_name})...",
+                    embed_model=model_name,
+                    embed_dim=dim,
+                )
         db.commit()
+        emb_ms = int((time.monotonic() - emb_t0) * 1000)
         emit(
             "Embedding",
             "completed",
-            f"Embedded {len(chunks)} chunk(s) into {cfg.gemini_embed_dim}d vector space ({cfg.gemini_embed_model}).",
+            f"Embedded {len(chunks)} chunk(s) into {final_dim}d vector space ({final_model_name}) in {emb_ms}ms.",
+            trace_line=f"[vector] Computed & persisted {len(chunks)}x {final_dim}d L2 vector(s) ({final_model_name}) in {emb_ms}ms",
+            embed_model=final_model_name,
+            embed_dim=final_dim,
+            chunks=len(chunks),
+            stage_ms=emb_ms,
         )
 
         # Stage: Extracting details (respecting manual_overrides!)
@@ -308,10 +371,73 @@ def enrich_note(
             emit(
                 "Extracting details",
                 "in_progress",
-                f"Analyzing note text with {cfg.gemini_chat_model} for title, author, source, topics & summary...",
+                f"Connecting to {active_chat_model} ({active_provider}) for structured extraction...",
+                trace_line=f"[{active_provider}] POST /api/chat model={active_chat_model} format=json_schema stream=true",
+                phase="connect",
             )
             check_and_consume_ai_call(db, user, calls=1, settings=cfg)
-            extracted = gem.extract_note_metadata(note.raw_text)
+            last_phase_logged: str | None = None
+
+            def on_model_event(ev: dict[str, Any]) -> None:
+                nonlocal last_phase_logged
+                phase = str(ev.get("phase") or "generating")
+                tokens = int(ev.get("tokens") or 0)
+                tok_s = float(ev.get("tokens_per_sec") or 0.0)
+                inf_ms = int(ev.get("elapsed_ms") or 0)
+                stream_txt = str(ev.get("stream_text") or "")
+                think_tail = str(ev.get("thinking_tail") or "")
+
+                trace_msg: str | None = None
+                is_delta = True
+                if phase == "connect" and last_phase_logged != "connect":
+                    last_phase_logged = "connect"
+                    trace_msg = f"[{active_provider}] Streaming inference started on {active_chat_model} (think={ev.get('think')})"
+                    is_delta = False
+                elif phase == "thinking" and last_phase_logged != "thinking":
+                    last_phase_logged = "thinking"
+                    trace_msg = f"[{active_provider}] Model reasoning active..."
+                    is_delta = False
+                elif phase == "generating" and last_phase_logged != "generating":
+                    last_phase_logged = "generating"
+                    trace_msg = f"[{active_provider}] Emitting structured JSON tokens..."
+                    is_delta = False
+                elif phase == "done":
+                    last_phase_logged = "done"
+                    trace_msg = (
+                        f"[{active_provider}] done_reason={ev.get('done_reason', 'stop')} · "
+                        f"prompt_tok={ev.get('prompt_eval_count', 0)} · eval_tok={tokens} · "
+                        f"speed={tok_s:.1f} tok/s · load={ev.get('load_ms', 0)}ms · eval={ev.get('eval_ms', inf_ms)}ms"
+                    )
+                    is_delta = False
+
+                detail_msg = (
+                    f"{active_chat_model} thinking ({round(inf_ms / 1000, 1)}s, {tokens} tok @ {tok_s:.1f} tok/s)..."
+                    if phase == "thinking"
+                    else f"{active_chat_model} generating JSON ({tokens} tokens · {tok_s:.1f} tok/s · {round(inf_ms / 1000, 1)}s)..."
+                    if phase == "generating"
+                    else f"Warming up {active_chat_model} in local memory..."
+                    if phase == "connect"
+                    else f"Structured extraction completed ({tokens} tokens · {tok_s:.1f} tok/s)."
+                )
+                emit(
+                    "Extracting details",
+                    "in_progress",
+                    detail_msg,
+                    trace_line=trace_msg,
+                    ephemeral_delta=is_delta,
+                    phase=phase,
+                    tokens=tokens,
+                    tokens_per_sec=tok_s,
+                    inference_ms=inf_ms,
+                    stream_text=stream_txt,
+                    thinking_tail=think_tail,
+                    load_ms=ev.get("load_ms"),
+                    prompt_eval_count=ev.get("prompt_eval_count"),
+                )
+
+            ext_t0 = time.monotonic()
+            extracted = gem.extract_note_metadata_stream(note.raw_text, on_event=on_model_event)
+            ext_ms = int((time.monotonic() - ext_t0) * 1000)
             overrides = set(note.manual_overrides or [])
 
             if "title" not in overrides:
@@ -341,6 +467,8 @@ def enrich_note(
                 "completed",
                 f"Title: {note.title or '—'} · Author: {note.author_or_speaker or 'Not mentioned'} · "
                 f"Source: {note.source_title or 'Not mentioned'} · Topics: {', '.join(note.topics or []) or 'none'}",
+                trace_line=f"[schema] Validated NoteExtractionSchema in {ext_ms}ms (type={note.note_type}, importance={note.importance}/5)",
+                stage_ms=ext_ms,
             )
 
         # Stage: Linking to memory map
@@ -349,23 +477,31 @@ def enrich_note(
             "Linking to your memory map",
             "in_progress",
             "Linking author, source & topics to Memory Map and updating full-text + trigram indexes...",
+            trace_line="[graph] Upserting Entity nodes & NoteEntity edges + GIN tsvector/pg_trgm...",
         )
+        graph_t0 = time.monotonic()
         sync_note_entities(db, note)
         note.enrichment_status = "completed"
         note.enrichment_error = None
         note.next_retry_at = None
         db.commit()
+        graph_ms = int((time.monotonic() - graph_t0) * 1000)
+        total_ms = elapsed_ms()
         emit(
             "Linking to your memory map",
             "completed",
             "Knowledge graph nodes and hybrid search indexes updated.",
+            trace_line=f"[graph] Indexed graph links & hybrid search vectors in {graph_ms}ms",
+            stage_ms=graph_ms,
         )
 
         emit(
             "Stored",
             "completed",
-            "All embeddings, extracted details, and graph links stored.",
+            f"All embeddings, extracted details, and graph links stored ({round(total_ms / 1000, 1)}s total).",
+            trace_line=f"[done] Local pipeline finished in {round(total_ms / 1000, 2)}s (zero external API calls)",
             enrichment_status="completed",
+            total_ms=total_ms,
             note=note_to_dict(note, user.timezone),
         )
         return note
@@ -384,8 +520,10 @@ def enrich_note(
         log_event(
             logger,
             logging.WARNING,
-            "Gemini unavailable during enrichment; raw note stays safely stored",
+            "AI provider unavailable during enrichment; raw note stays safely stored",
             note_id=nid,
+            provider=active_provider,
+            model=active_chat_model,
             stage=current_stage,
             attempts=note.enrichment_attempts,
             error=str(exc)[:200],
@@ -394,11 +532,13 @@ def enrich_note(
             current_stage,
             "failed",
             f"AI step paused ({str(exc)[:140]}). Raw note is safely saved.",
+            trace_line=f"[warn] {current_stage} paused: {str(exc)[:140]} (retry scheduled)",
         )
         emit(
             "Stored",
             "pending",
             "Details pending — your note is safely saved and queued for automatic retry.",
+            trace_line="[retry] Raw note preserved; background scheduler will retry automatically",
             enrichment_status="pending",
             message="Details pending — your note is safely saved and will enrich automatically.",
             note=note_to_dict(note, user.timezone),

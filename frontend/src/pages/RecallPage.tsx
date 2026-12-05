@@ -15,6 +15,7 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import { ApiError, api } from '../api';
 import { NoteEditorModal } from '../components/NoteEditorModal';
+import { RichText } from '../components/RichText';
 import {
   DEFAULT_TELEMETRY,
   PipelineStagesPanel,
@@ -559,7 +560,7 @@ export function RecallPage({ user }: RecallPageProps) {
         </blockquote>
 
         <p className="text-sm font-semibold text-[#0F3D40] dark:text-zinc-300 leading-relaxed">
-          {m.short_summary}
+          <RichText text={m.short_summary} inline />
         </p>
 
         <div className="grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-3">
@@ -591,7 +592,7 @@ export function RecallPage({ user }: RecallPageProps) {
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#A6E3E9]/50 dark:border-zinc-800 pt-2.5 text-xs">
           <p className="text-[#0F3D40]/75 dark:text-zinc-400">
-            {m.confidence_reason}
+            <RichText text={m.confidence_reason} inline />
           </p>
           {m.signals && Object.keys(m.signals).length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
@@ -935,7 +936,7 @@ export function RecallPage({ user }: RecallPageProps) {
                         </p>
 
                         <p className="text-[11px] text-[#0F3D40]/75 dark:text-zinc-400 line-clamp-2 leading-relaxed">
-                          {item.result?.message || ''}
+                          <RichText text={item.result?.message || ''} inline />
                         </p>
 
                         <div className="pt-0.5 flex items-center gap-1.5 text-[10px] font-bold">
@@ -1043,9 +1044,10 @@ export function RecallPage({ user }: RecallPageProps) {
                 </span>
               )}
             </div>
-            <p className="whitespace-pre-line text-[15px] font-medium text-[#0F3D40] dark:text-zinc-100 leading-relaxed">
-              {result.message}
-            </p>
+            <RichText
+              text={result.message}
+              className="text-[15px] font-medium text-[#0F3D40] dark:text-zinc-100"
+            />
 
             {result.analytics && (
               <div
@@ -1115,9 +1117,7 @@ export function RecallPage({ user }: RecallPageProps) {
               <span className="inline-block rounded-full bg-[#FF2E63]/10 border border-[#FF2E63]/35 px-3 py-0.5 text-xs font-bold text-[#FF2E63] mb-2">
                 {result.general_knowledge.label}
               </span>
-              <p className="whitespace-pre-line leading-relaxed text-[#0F3D40] dark:text-zinc-100">
-                {result.general_knowledge.text}
-              </p>
+              <RichText text={result.general_knowledge.text} className="text-[#0F3D40] dark:text-zinc-100" />
             </div>
           )}
         </section>

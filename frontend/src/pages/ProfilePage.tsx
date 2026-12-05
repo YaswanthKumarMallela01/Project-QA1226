@@ -12,6 +12,7 @@ import {
   User as UserIcon,
 } from 'lucide-react';
 import { ApiError, api } from '../api';
+import { RichText } from '../components/RichText';
 import {
   DEFAULT_TELEMETRY,
   PipelineStagesPanel,
@@ -441,9 +442,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
             </div>
 
             {aboutMe.trim() ? (
-              <div className="whitespace-pre-line text-sm leading-relaxed text-[#0F3D40] dark:text-zinc-100 font-medium">
-                {aboutMe}
-              </div>
+              <RichText text={aboutMe} className="text-sm text-[#0F3D40] dark:text-zinc-100 font-medium" />
             ) : (
               <p className="text-xs leading-relaxed text-[#0F3D40]/70 dark:text-zinc-400 italic">
                 No portrait crafted yet. Capture your next thought—or click &ldquo;Generate from all notes&rdquo;—and Gemma 4 will build a cinematic character portrait from your memories (and evolve it after every note).
@@ -486,8 +485,8 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
                       <span className="uppercase tracking-wider text-[#FF2E63]">{rev.change_reason.replace(/_/g, ' ')}</span>
                       <span>{rev.created_at_local || rev.created_at}</span>
                     </div>
-                    <p className="text-xs text-[#0F3D40] dark:text-zinc-200 line-clamp-3 whitespace-pre-line">
-                      {rev.about_me_text}
+                    <p className="text-xs text-[#0F3D40] dark:text-zinc-200 line-clamp-3">
+                      <RichText text={rev.about_me_text} inline />
                     </p>
                   </li>
                 ))}

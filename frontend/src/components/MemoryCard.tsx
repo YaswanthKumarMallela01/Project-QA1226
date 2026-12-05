@@ -1,4 +1,5 @@
 import { BookOpen, Clock, Edit3, Pin, RefreshCw, Sparkles, UserCheck } from 'lucide-react';
+import { RichText } from './RichText';
 import type { Note } from '../types';
 
 interface MemoryCardProps {
@@ -60,7 +61,7 @@ export function MemoryCard({ note, onEdit, onRetryEnrichment }: MemoryCardProps)
         </div>
 
         {note.summary && (
-          <p className="text-sm leading-relaxed text-[#0F3D40]/85 dark:text-zinc-300">{note.summary}</p>
+          <RichText text={note.summary} className="text-sm text-[#0F3D40]/85 dark:text-zinc-300" />
         )}
 
         <blockquote

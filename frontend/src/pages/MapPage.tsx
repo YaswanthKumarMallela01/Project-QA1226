@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d';
 import { api } from '../api';
 import { NoteEditorModal } from '../components/NoteEditorModal';
+import { RichText } from '../components/RichText';
 import { useTheme } from '../theme';
 import type { MapLink, MapNode, MapResponse } from '../types';
 
@@ -441,7 +442,7 @@ export function MapPage() {
                 </ul>
               ) : (
                 <>
-                  {selected.summary && <p className="text-sm leading-relaxed">{selected.summary}</p>}
+                  {selected.summary && <RichText text={selected.summary} className="text-sm" />}
                   {selected.raw_text && (
                     <blockquote className="rounded-2xl border-l-4 border-[#FF2E63] bg-[#E3FDFD]/75 dark:bg-black p-3 text-xs whitespace-pre-wrap border border-y-[#A6E3E9]/50 border-r-[#A6E3E9]/50 dark:border-y-zinc-800 dark:border-r-zinc-800">
                       {selected.raw_text}

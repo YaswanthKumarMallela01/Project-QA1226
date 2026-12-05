@@ -311,6 +311,19 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             analytics_box = page.get_by_test_id("recall-analytics-summary")
             analytics_box.wait_for(state="visible", timeout=5000)
             assert "4" in analytics_box.inner_text()
+            answer_section = analytics_box.locator("..")
+            assert "**" not in answer_section.inner_text()
+            answer_section.locator("strong", has_text="4 memory note(s)").wait_for(state="visible", timeout=5000)
+
+            # Literal word counting query renders bold metrics & bulleted list items (zero raw **)
+            page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").fill(
+                "How many times did I use the word systems in all my notes?"
+            )
+            page.get_by_role("button", name="Ask memory").click()
+            analytics_box.get_by_text('occurrences of "systems"', exact=False).wait_for(state="visible", timeout=10000)
+            assert "**" not in answer_section.inner_text()
+            assert "**" not in page.get_by_test_id("recall-history").inner_text()
+            answer_section.locator("ul li strong").first.wait_for(state="visible", timeout=5000)
 
             # 8. Logout
             page.get_by_role("button", name="Log out").click()

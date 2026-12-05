@@ -198,6 +198,9 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             # 5. Memory Map & Profile verification
             page.get_by_role("link", name="Memory Map").click()
             page.get_by_role("heading", name="Memory Map").wait_for(state="visible", timeout=5000)
+            for ctrl in ("Smart Overview", "Topics Atlas", "Full Network", "Clean · 24"):
+                page.get_by_role("button", name=ctrl).wait_for(state="visible", timeout=5000)
+            page.get_by_label("Search nodes on map").wait_for(state="visible", timeout=5000)
 
             page.get_by_role("link", name="Profile").click()
             assert page.locator("#profile-email").get_attribute("readonly") is not None

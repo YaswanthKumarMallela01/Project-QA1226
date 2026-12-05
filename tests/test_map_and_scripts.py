@@ -62,6 +62,13 @@ def test_memory_map_capping_clustering_and_filters(db_session):
     assert len(author_node["connected_notes"]) == 1
     assert author_node["connected_notes"][0]["author_or_speaker"] == "Author 0"
 
+    # Topics Atlas + strict cap handles dense vaults cleanly without an author-star hairball
+    topics_view = build_memory_map(db_session, user, view_mode="topics", max_nodes=24)
+    assert topics_view["stats"]["visible_nodes"] <= 24
+    assert topics_view["stats"]["collapsed_nodes"] > 0
+    assert any(n["kind"] == "topic" for n in topics_view["nodes"])
+    assert any(n["kind"] == "cluster" and n.get("cluster_kind") == "topic" for n in topics_view["nodes"])
+
 
 def test_verify_data_integrity_and_pin_endpoint(db_session, recording_mailer):
     from scripts.verify_data import verify_data_integrity

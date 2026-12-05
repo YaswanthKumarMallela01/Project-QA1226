@@ -1242,5 +1242,34 @@ def test_literal_word_counting_long_note_and_stopword_retrieval(db_session):
     assert res_focused["status"] == "matched"
     assert res_focused["matches"][0]["note_id"] == str(n_happy.id)
 
+    # 5. Subject-before-aux natural phrasings ("i have mentioned god", "talked about ...", "does ... appear")
+    assert extract_literal_term_query("How many times i have mentioned god in my notes") == "god"
+    assert extract_literal_term_query("How many times i talked about divinity in my notes?") == "divinity"
+    assert extract_literal_term_query("How often does faith appear in my notes?") == "faith"
+
+    god_text = (
+        "Debate between whether god created us or science. For now in my mind god was never there. "
+        "Does god do the same thing? Why humans pray to god? Don't punish me, god has his plans."
+    )
+    n_god = create_note_raw(db_session, user, god_text)
+    n_god.title = "Thoughts on Creation, Divinity, and Human Nature"
+    n_god.manual_overrides = {"title": True}
+    db_session.commit()
+    enrich_note(db_session, n_god.id, provider=gem)
+
+    res_god = answer_recall_query(
+        db_session,
+        user,
+        "How many times i have mentioned god in my notes",
+        mode="auto",
+        provider=gem,
+    )
+    assert res_god["status"] == "matched"
+    assert res_god["route"] == "analytics"
+    assert res_god["analytics"]["literal_term"] == "god"
+    assert res_god["analytics"]["unique_items_count"] == 5
+    assert res_god["analytics"]["total_matching_notes"] == 1
+    assert res_god["matches"][0]["signals"]["exact_matches"] == 5
+
 
 

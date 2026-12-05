@@ -853,7 +853,7 @@ def answer_recall_query(
                     f"Across **{total_n} matching note(s)**{window_phrase}, you have **{uniq_n} distinct titled {metric_label.replace('unique ', '')}**"
                 ]
                 if untitled_n > 0:
-                    parts.append(f"plus **{untitled_n} untitled watch note(s)**")
+                    parts.append(f"plus **{untitled_n} untitled {target_media or 'memory'} note(s)**")
                 overview = " ".join(parts) + "."
                 if excl_n > 0:
                     overview += f" ({excl_n} watchlist/planned note(s) were excluded from your completed count.)"

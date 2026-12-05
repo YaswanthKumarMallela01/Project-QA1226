@@ -21,13 +21,16 @@ def build_memory_map(
     topic_filter: str | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    view_mode: str = "clustered",
     max_nodes: int = 60,
 ) -> dict[str, Any]:
     """
     Build user-scoped Memory Map graph.
-    Nodes: Sources, Authors/speakers, and Important notes (importance >= 4 or is_pinned).
-    Edges: author-source, source-note, author-note, and shared-topic links.
-    Caps visible nodes around max_nodes (~60) and collapses excess into calm cluster nodes.
+    Supports:
+      - 'clustered' (default): Author/Source/Topic-aware overview that collapses large note overflow per topic.
+      - 'topics': Topic Atlas organizing memories cleanly into Topic Hubs (ideal for 100s of self-authored notes).
+      - 'network': Classic author/source/note graph.
+    Caps visible nodes around max_nodes and groups overflow into interactive topic/kind clusters.
     """
     notes = list(
         db.execute(
@@ -72,6 +75,9 @@ def build_memory_map(
 
     raw_nodes: dict[str, dict[str, Any]] = {}
     edge_set: dict[tuple[str, str, str], dict[str, Any]] = {}
+    mode = (view_mode or "clustered").strip().lower()
+    if mode not in ("clustered", "topics", "network"):
+        mode = "clustered"
 
     def add_edge(src: str, tgt: str, relation: str, label: str = "") -> None:
         if src == tgt:
@@ -86,9 +92,22 @@ def build_memory_map(
             }
 
     important_notes: list[Note] = []
+    topic_hub_counts: dict[str, int] = defaultdict(int)
+    for n in filtered_notes:
+        for t in n.topics or []:
+            nt = (t or "").strip().lower()
+            if nt:
+                topic_hub_counts[nt] += 1
+
+    # In 'topics' view mode, promote all matching notes (when filtered by topic/author/source) or important notes
+    has_scope_filter = bool(author_filter or source_filter or topic_filter)
+
     for n in filtered_notes:
         author_id: str | None = None
         source_id: str | None = None
+        primary_topic_id: str | None = None
+        note_topics = [t.strip() for t in (n.topics or []) if t and t.strip()]
+
         note_summary_item = {
             "id": str(n.id),
             "title": n.title or (n.raw_text[:48] + ("..." if len(n.raw_text) > 48 else "")),
@@ -98,22 +117,49 @@ def build_memory_map(
             "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
         }
 
+        if mode == "topics":
+            for idx_t, t_disp in enumerate(note_topics[:2]):
+                t_norm = t_disp.lower()
+                tid = f"topic:{t_norm}"
+                if idx_t == 0:
+                    primary_topic_id = tid
+                if tid not in raw_nodes:
+                    raw_nodes[tid] = {
+                        "id": tid,
+                        "kind": "topic",
+                        "label": t_disp,
+                        "val": 8,
+                        "scope_type": "topic",
+                        "scope_value": t_disp,
+                        "note_count": 0,
+                        "connected_notes": [],
+                    }
+                raw_nodes[tid]["note_count"] += 1
+                if len(raw_nodes[tid]["connected_notes"]) < 25:
+                    raw_nodes[tid]["connected_notes"].append(note_summary_item)
+
         if n.author_or_speaker and n.author_or_speaker.strip():
             aname = n.author_or_speaker.strip()
             author_id = f"author:{aname.lower()}"
-            if author_id not in raw_nodes:
-                raw_nodes[author_id] = {
-                    "id": author_id,
-                    "kind": "author",
-                    "label": aname,
-                    "val": 6,
-                    "scope_type": "author",
-                    "scope_value": aname,
-                    "note_count": 0,
-                    "connected_notes": [],
-                }
-            raw_nodes[author_id]["note_count"] += 1
-            raw_nodes[author_id]["connected_notes"].append(note_summary_item)
+            # In Topics Atlas, skip creating one giant owner-hub when notes are grouped by topics unless author_filter is set
+            include_author_node = mode != "topics" or bool(author_filter) or not note_topics
+            if include_author_node:
+                if author_id not in raw_nodes:
+                    raw_nodes[author_id] = {
+                        "id": author_id,
+                        "kind": "author",
+                        "label": aname,
+                        "val": 6,
+                        "scope_type": "author",
+                        "scope_value": aname,
+                        "note_count": 0,
+                        "connected_notes": [],
+                    }
+                raw_nodes[author_id]["note_count"] += 1
+                if len(raw_nodes[author_id]["connected_notes"]) < 25:
+                    raw_nodes[author_id]["connected_notes"].append(note_summary_item)
+            else:
+                author_id = None
 
         if n.source_title and n.source_title.strip():
             sname = n.source_title.strip()
@@ -131,13 +177,17 @@ def build_memory_map(
                     "connected_notes": [],
                 }
             raw_nodes[source_id]["note_count"] += 1
-            raw_nodes[source_id]["connected_notes"].append(note_summary_item)
+            if len(raw_nodes[source_id]["connected_notes"]) < 25:
+                raw_nodes[source_id]["connected_notes"].append(note_summary_item)
 
         if author_id and source_id:
             add_edge(author_id, source_id, "author_source", "created")
+        if source_id and primary_topic_id:
+            add_edge(primary_topic_id, source_id, "topic_source", "covers")
 
         is_important = n.is_pinned or (n.importance is not None and n.importance >= 4)
-        if is_important:
+        include_note = is_important or (mode == "topics" and (has_scope_filter or len(filtered_notes) <= 12))
+        if include_note:
             important_notes.append(n)
             note_node_id = f"note:{n.id}"
             raw_nodes[note_node_id] = {
@@ -154,31 +204,40 @@ def build_memory_map(
                 "summary": n.summary,
                 "author_or_speaker": n.author_or_speaker,
                 "source_title": n.source_title,
-                "topics": n.topics or [],
+                "topics": note_topics,
                 "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
                 "updated_at_local": n.updated_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z") if n.updated_at else None,
             }
-            if source_id:
-                add_edge(source_id, note_node_id, "source_note", "from source")
-            elif author_id:
-                add_edge(author_id, note_node_id, "author_note", "by author")
+            if mode == "topics":
+                if primary_topic_id:
+                    add_edge(primary_topic_id, note_node_id, "topic_note", "in topic")
+                elif source_id:
+                    add_edge(source_id, note_node_id, "source_note", "from source")
+                elif author_id:
+                    add_edge(author_id, note_node_id, "author_note", "by author")
+            else:
+                if source_id:
+                    add_edge(source_id, note_node_id, "source_note", "from source")
+                elif author_id:
+                    add_edge(author_id, note_node_id, "author_note", "by author")
 
-    # Shared topics edges between important notes
-    topic_index: dict[str, list[Note]] = defaultdict(list)
-    for n in important_notes:
-        for t in n.topics or []:
-            norm_t = t.strip().lower()
-            if norm_t:
-                topic_index[norm_t].append(n)
-    for norm_t, grp in topic_index.items():
-        if len(grp) < 2:
-            continue
-        # Connect linearly/star within topic to avoid O(N^2) hairball clutter
-        anchor = grp[0]
-        for other in grp[1:8]:
-            add_edge(f"note:{anchor.id}", f"note:{other.id}", "shared_topic", norm_t)
+    # Shared topic edges between important notes (skipped in 'topics' mode where topic hubs connect them cleanly)
+    if mode != "topics":
+        topic_index: dict[str, list[Note]] = defaultdict(list)
+        for n in important_notes:
+            for t in n.topics or []:
+                norm_t = t.strip().lower()
+                if norm_t:
+                    topic_index[norm_t].append(n)
+        for norm_t, grp in topic_index.items():
+            if len(grp) < 2:
+                continue
+            # Connect conservatively within topic to avoid O(N^2) hairball clutter
+            anchor = grp[0]
+            for other in grp[1:5]:
+                add_edge(f"note:{anchor.id}", f"note:{other.id}", "shared_topic", norm_t)
 
-    # Compute node degrees and cap at max_nodes (~60)
+    # Compute node degrees and cap cleanly at max_nodes
     degree: dict[str, int] = defaultdict(int)
     for e in edge_set.values():
         degree[e["source"]] += 1
@@ -193,41 +252,76 @@ def build_memory_map(
         ]
         collapsed_count = 0
     else:
-        def priority_key(node: dict[str, Any]) -> tuple[int, int, int]:
+        def priority_key(node: dict[str, Any]) -> tuple[int, int, int, int]:
+            is_hub = 1 if node.get("kind") in ("topic", "source", "author") else 0
             pinned = 1 if node.get("is_pinned") else 0
             imp = int(node.get("importance") or node.get("note_count") or 1)
             deg = degree.get(node["id"], 0)
-            return (pinned, deg, imp)
+            return (pinned, is_hub, deg, imp)
 
         sorted_nodes = sorted(all_node_list, key=priority_key, reverse=True)
-        keep_budget = max(10, max_nodes - 3)
+        max_cluster_slots = 8
+        keep_budget = max(6, max_nodes - max_cluster_slots)
         visible_nodes = sorted_nodes[:keep_budget]
         hidden_nodes = sorted_nodes[keep_budget:]
         visible_ids = {n["id"] for n in visible_nodes}
         collapsed_count = len(hidden_nodes)
 
-        # Group hidden nodes by kind into calm cluster summary nodes
-        clusters: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for hn in hidden_nodes:
-            clusters[hn["kind"]].append(hn)
+        # In clustered/topics modes, group hidden note overflow by primary topic (up to 5 thematic clusters + kind buckets)
+        cluster_buckets: dict[str, dict[str, Any]] = {}
+        topic_buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        other_hidden: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
-        cluster_id_map: dict[str, str] = {}
-        for kind, items in clusters.items():
-            cid = f"cluster:{kind}"
-            label_word = {"author": "Authors", "source": "Sources", "note": "More Notes"}.get(kind, "More")
-            visible_nodes.append(
-                {
+        for hn in hidden_nodes:
+            if mode != "network" and hn["kind"] == "note" and hn.get("topics"):
+                prim_t = str(hn["topics"][0]).strip()
+                topic_buckets[prim_t].append(hn)
+            else:
+                other_hidden[hn["kind"]].append(hn)
+
+        top_topic_groups = sorted(topic_buckets.items(), key=lambda kv: len(kv[1]), reverse=True)
+        for idx_g, (t_label, items) in enumerate(top_topic_groups):
+            if idx_g < 5 and len(items) >= 2:
+                cid = f"cluster:topic:{t_label.lower()}"
+                cluster_buckets[cid] = {
                     "id": cid,
                     "kind": "cluster",
-                    "cluster_kind": kind,
-                    "label": f"+{len(items)} {label_word}",
+                    "cluster_kind": "topic",
+                    "scope_type": "topic",
+                    "scope_value": t_label,
+                    "label": f"+{len(items)} {t_label}",
                     "val": 8,
                     "count": len(items),
-                    "items": [{"id": i["id"], "label": i["label"]} for i in items[:20]],
+                    "items": [{"id": i["id"], "label": i["label"]} for i in items[:25]],
+                    "_raw": items,
                 }
+            else:
+                other_hidden["note"].extend(items)
+
+        for kind, items in other_hidden.items():
+            if not items:
+                continue
+            cid = f"cluster:{kind}"
+            label_word = {"author": "Authors", "source": "Sources", "topic": "Topics", "note": "More Notes"}.get(
+                kind, "More"
             )
+            cluster_buckets[cid] = {
+                "id": cid,
+                "kind": "cluster",
+                "cluster_kind": kind,
+                "label": f"+{len(items)} {label_word}",
+                "val": 8,
+                "count": len(items),
+                "items": [{"id": i["id"], "label": i["label"]} for i in items[:25]],
+                "_raw": items,
+            }
+
+        cluster_id_map: dict[str, str] = {}
+        for cid, cnode in cluster_buckets.items():
+            raw_items = cnode.pop("_raw")
+            visible_nodes.append(cnode)
             visible_ids.add(cid)
-            for item in items:
+            for item in raw_items:
                 cluster_id_map[item["id"]] = cid
 
         remapped_links: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -250,6 +344,7 @@ def build_memory_map(
             "total_graph_nodes": len(all_node_list),
             "visible_nodes": len(visible_nodes),
             "collapsed_nodes": collapsed_count,
+            "view_mode": mode,
         },
         "facets": {
             "authors": sorted(all_authors),

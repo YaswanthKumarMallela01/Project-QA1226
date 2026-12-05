@@ -32,7 +32,8 @@ _STOPWORDS = {
     "summarize", "across", "notes", "memories", "entries", "note", "memory", "wrote", "written", "write",
     "saved", "times", "often", "watched", "watch", "read", "listened", "listen", "seen", "opinion", "thoughts",
     "word", "words", "phrase", "phrases", "term", "terms", "keyword", "keywords",
-    "used", "use", "using", "mention", "mentioned", "mentions", "say", "said", "says",
+    "used", "use", "using", "mention", "mentioned", "mentions", "mentioning", "say", "said", "says",
+    "talk", "talked", "talking", "spoke", "spoken", "speak", "refer", "referred", "referring", "discussed", "discuss",
     "occur", "occurs", "occurred", "occurrence", "occurrences", "contain", "contains", "contained",
     "include", "includes", "included", "appear", "appears", "appeared",
 }
@@ -60,10 +61,23 @@ _GENERIC_COUNT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+_SUBJ_AUX = (
+    r"(?:"
+    r"(?:did|have|had|do|does|would|could)\s+(?:i|we|you)(?:\s+(?:ever|actually))?"
+    r"|(?:i|we|you)(?:\s+(?:have|had|did|ever|actually)|'ve|'d)?"
+    r")"
+)
+
+_MENTION_VERB = (
+    r"(?:used?|using|wrote|write|written|mention(?:ed|s|ing)?|said|say|saying|"
+    r"talk(?:ed|ing)?\s+about|spok(?:e|en)\s+about|speak(?:ing)?\s+about|refer(?:red|ring)?\s+to|"
+    r"discuss(?:ed|ing)?|bring(?:ing)?\s+up|brought\s+up|noted|included?)"
+)
+
 _LITERAL_TERM_PATTERNS = (
     # "word 'happy'", "the phrase bad habit", "used the word happy in all my notes"
     re.compile(
-        r"\b(?:used?|using|wrote|write|written|mention(?:ed|s)?|said|say|contains?|had|have|occur(?:s|red)?|appear(?:s|ed)?)"
+        r"\b(?:used?|using|wrote|write|written|mention(?:ed|s|ing)?|said|say|contains?|had|have|occur(?:s|red)?|appear(?:s|ed)?|refer(?:red|ring)?\s+to)"
         r"\s+(?:the\s+)?(?:words?|phrases?|terms?|keywords?)\s+[\"']?([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']?"
         r"(?=\s+(?:in|across|from|within|during|on|over|this|last|for)\b|[?.!]|$)",
         re.IGNORECASE,
@@ -75,18 +89,25 @@ _LITERAL_TERM_PATTERNS = (
         r"(?=\s+(?:in|across|from|within|during|on|used|written|mentioned|appear(?:s|ed)?|occur(?:s|red)?|this|last)\b|[?.!]|$)",
         re.IGNORECASE,
     ),
-    # "how many times did I use/write/mention/say happy in my notes?"
+    # "how many times i have mentioned god in my notes" / "how many times did I use happy" / "count times i wrote..."
     re.compile(
-        r"\bhow\s+(?:many\s+times|often)\s+(?:did|have|do)?\s*(?:i|we)?\s*"
-        r"(?:used?|wrote|write|written|mention(?:ed)?|said|say)\s+"
-        r"(?:the\s+)?(?:words?|phrases?|terms?|keywords?)?\s*[\"']?([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']?"
-        r"(?=\s+(?:in|across|from|within|during|on|over|this|last|for)\b|[?.!]|$)",
+        rf"\b(?:how\s+(?:many\s+times|often)|(?:total\s+)?number\s+of\s+times|count(?:\s+(?:all|every))?(?:\s+times)?)\s+"
+        rf"{_SUBJ_AUX}\s+{_MENTION_VERB}\s+"
+        rf"(?:(?:the\s+)?(?:words?|phrases?|terms?|keywords?)\s+)?[\"']?([a-z0-9][a-z0-9\s'-]{{0,48}}?)[\"']?"
+        rf"(?=\s+(?:in|across|from|within|during|on|over|this|last|for)\b|[?.!]|$)",
         re.IGNORECASE,
     ),
-    # "how many notes contain/mention/include the word happy?"
+    # "how many times does god appear/occur in my notes?"
+    re.compile(
+        r"\b(?:how\s+(?:many\s+times|often)|(?:total\s+)?number\s+of\s+times)\s+"
+        r"(?:does|did|has|is)?\s*[\"']?([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']?\s+"
+        r"(?:appear(?:ed|s)?|occur(?:s|red)?|show(?:n)?\s+up|come\s+up)\b",
+        re.IGNORECASE,
+    ),
+    # "how many notes mention/contain/talk about god?"
     re.compile(
         r"\bhow\s+many\s+(?:notes?|memories|entries)\s+"
-        r"(?:mention(?:ed|s)?|contains?|includ(?:e|es|ed)|us(?:e|es|ed)|have|with)\s+"
+        r"(?:mention(?:ed|s)?|contains?|includ(?:e|es|ed)|us(?:e|es|ed)|talk(?:ed|s)?\s+about|discuss(?:ed|es)?|have|with)\s+"
         r"(?:the\s+)?(?:words?|phrases?|terms?|keywords?)?\s*[\"']?([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']?"
         r"(?=\s+(?:in|across|from|within|during|on|over|this|last|for)\b|[?.!]|$)",
         re.IGNORECASE,
@@ -122,6 +143,8 @@ def extract_literal_term_query(query: str) -> str | None:
             candidate.strip(" \"'?.!,:;"),
             flags=re.IGNORECASE,
         ).strip(" \"'?.!,:;")
+        if '"' not in q and "'" not in q:
+            candidate = re.sub(r"^(?:about|the|an|a)\s+", "", candidate, flags=re.IGNORECASE).strip()
         low = candidate.lower()
         if not low or len(low) < 2:
             continue
@@ -161,6 +184,7 @@ def classify_recall_intent(query: str, explicit_mode: str = "auto") -> str:
     q = " ".join((query or "").lower().split())
     analytics_patterns = (
         r"\bhow many\b",
+        r"\bhow often\b",
         r"\btotal number\b",
         r"\bnumber of\b",
         r"\bcount\b(?:\s+(?:all|the|my|unique|distinct))?",
@@ -562,8 +586,8 @@ def verify_and_aggregate_analytics(
 
         confirmed.append((note, verdict))
         raw_item_title = (verdict.item_title or note.source_title or "").strip()
-        if is_generic_note_count:
-            raw_item_title = (note.title or note.raw_text[:40]).strip()
+        if is_generic_note_count or (not target_media and not raw_item_title):
+            raw_item_title = (note.title or note.raw_text[:48]).strip()
         if raw_item_title:
             norm_key = " ".join(raw_item_title.lower().split())
             if norm_key not in unique_items:

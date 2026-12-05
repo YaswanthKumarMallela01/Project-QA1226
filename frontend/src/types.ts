@@ -147,9 +147,11 @@ export interface ConnectedNoteSummary {
   created_at_local: string;
 }
 
+export type MapViewMode = 'clustered' | 'topics' | 'network';
+
 export interface MapNode {
   id: string;
-  kind: 'author' | 'source' | 'note' | 'cluster';
+  kind: 'author' | 'source' | 'topic' | 'note' | 'cluster';
   label: string;
   val: number;
   scope_type?: string;
@@ -172,6 +174,8 @@ export interface MapNode {
   items?: { id: string; label: string }[];
   x?: number;
   y?: number;
+  vx?: number;
+  vy?: number;
 }
 
 export interface MapLink {
@@ -190,6 +194,7 @@ export interface MapResponse {
     total_graph_nodes: number;
     visible_nodes: number;
     collapsed_nodes: number;
+    view_mode?: string;
   };
   facets: {
     authors: string[];

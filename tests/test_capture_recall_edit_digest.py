@@ -1151,3 +1151,96 @@ def test_recall_analytics_year_counting_and_map_reduce(db_session):
     assert all("signals" in m for m in res_deep["matches"])
 
 
+def test_literal_word_counting_long_note_and_stopword_retrieval(db_session):
+    from app.services.gemini_client import _analytics_batch_prompts
+    from app.services.recall_analytics import extract_literal_term_query
+
+    # 1. Exact literal term extraction without hijacking category analytics queries
+    assert extract_literal_term_query("How many times i used the word happy in all my notes?") == "happy"
+    assert extract_literal_term_query("How many times did I mention 'bad habit' in my notes?") == "bad habit"
+    assert extract_literal_term_query("How many notes contain the word peace?") == "peace"
+    assert extract_literal_term_query("How many movies have I watched this year?") is None
+
+    # 2. Long note (> 1,000 chars) preserves late words past char 500 in analytics batch prompts
+    long_note_text = (
+        "Hey! In my opinion we should not talk about the thing that makes us sad just for talking about it. "
+        + ("Reflecting calmly on habits, resilience, emotional control, and mindset every morning. " * 9)
+        + "One should find reason to stay happy, find peace in everything. "
+        + "'Being happy should not be a choice, it should be the only option. Don't make anyone sad.' -me"
+    )
+    assert len(long_note_text) > 900
+    _, prompt_body = _analytics_batch_prompts(
+        "How many notes discuss finding peace?",
+        [{"id": "n1", "title": "Well-being", "raw_text": long_note_text, "topics": ["well-being"]}],
+    )
+    assert "stay happy" in prompt_body
+    assert "Being happy should not be a choice" in prompt_body
+
+    # 3. Deterministic exact word occurrence count + no false positives from 'used'/'word' notes
+    user = _create_user(db_session, email="wordcount@example.com")
+    n_happy = create_note_raw(db_session, user, long_note_text)
+    n_happy.title = "Managing Sadness and Mental Well-being"
+    n_happy.manual_overrides = {"title": True}
+
+    n_other1 = create_note_raw(
+        db_session,
+        user,
+        "I used a different word entirely when writing about humility and arrogance yesterday.",
+    )
+    n_other2 = create_note_raw(
+        db_session,
+        user,
+        "Building local AI software notes every day keeps my memory vault reliable.",
+    )
+    db_session.commit()
+
+    class NoLLMVerifyProvider(FakeGeminiProvider):
+        def verify_analytics_batch(self, query: str, items: list[dict]):
+            raise AssertionError("Literal word count should not invoke LLM batch verification")
+
+    gem = NoLLMVerifyProvider(fail=False)
+    for n in (n_happy, n_other1, n_other2):
+        enrich_note(db_session, n.id, provider=gem)
+
+    res = answer_recall_query(
+        db_session,
+        user,
+        "How many times i used the word happy in all my notes?",
+        mode="auto",
+        provider=gem,
+    )
+    assert res["status"] == "matched"
+    assert res["route"] == "analytics"
+    assert res["analytics"]["literal_term"] == "happy"
+    assert res["analytics"]["unique_items_count"] == 2
+    assert res["analytics"]["total_matching_notes"] == 1
+    assert len(res["matches"]) == 1
+    assert res["matches"][0]["note_id"] == str(n_happy.id)
+    assert res["matches"][0]["signals"]["exact_matches"] == 2
+    assert 'Used **"happy"** **2 time(s)**' in res["message"] or 'used **"happy"** **2 time(s)**' in res["message"].lower()
+
+    # Zero-match literal count reports clean missing term response
+    res_zero = answer_recall_query(
+        db_session,
+        user,
+        "How many times did I use the word xylophone in all my notes?",
+        mode="auto",
+        provider=gem,
+    )
+    assert res_zero["status"] == "not_found"
+    assert res_zero["analytics"]["literal_term"] == "xylophone"
+    assert res_zero["analytics"]["unique_items_count"] == 0
+
+    # 4. Stopword-heavy Focused query still retrieves late keyword 'happy' at rank #1
+    res_focused = answer_recall_query(
+        db_session,
+        user,
+        "Can you check every memory where I talked about staying happy in all my saved notes?",
+        mode="focused",
+        provider=gem,
+    )
+    assert res_focused["status"] == "matched"
+    assert res_focused["matches"][0]["note_id"] == str(n_happy.id)
+
+
+

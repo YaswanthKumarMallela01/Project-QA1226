@@ -66,6 +66,7 @@ export interface RecallAnalyticsItem {
 
 export interface RecallAnalyticsSummary {
   route: string;
+  literal_term?: string | null;
   total_matching_notes: number;
   unique_items_count: number;
   untitled_count: number;

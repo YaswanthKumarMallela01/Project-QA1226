@@ -610,6 +610,11 @@ export function RecallPage({ user }: RecallPageProps) {
                   trgm {m.signals.trigram.toFixed(2)}
                 </span>
               )}
+              {typeof m.signals.exact_matches === 'number' && m.signals.exact_matches > 0 && (
+                <span className="rounded-md bg-[#FF2E63]/10 border border-[#FF2E63]/35 px-1.5 py-0.5 font-bold text-[#FF2E63]">
+                  exact {m.signals.exact_matches}x
+                </span>
+              )}
               {typeof m.signals.rerank === 'number' && (
                 <span className="rounded-md bg-[#FF2E63]/10 border border-[#FF2E63]/35 px-1.5 py-0.5 font-bold text-[#FF2E63]">
                   rerank {m.signals.rerank.toFixed(2)}
@@ -1066,10 +1071,12 @@ export function RecallPage({ user }: RecallPageProps) {
                   </div>
                   <div className="rounded-xl border border-[#A6E3E9] bg-white dark:border-zinc-800 dark:bg-[#111115] px-3.5 py-2.5">
                     <div className="text-[10px] font-bold uppercase tracking-wider text-[#0F3D40]/60 dark:text-zinc-500">
-                      Untitled / Excluded
+                      {result.analytics.literal_term ? 'Match precision' : 'Untitled / Excluded'}
                     </div>
                     <div className="mt-0.5 text-sm font-bold text-[#0F3D40] dark:text-zinc-200 tabular-nums">
-                      {result.analytics.untitled_count} untitled · {result.analytics.excluded_watchlist_count} watchlist
+                      {result.analytics.literal_term
+                        ? 'Exact word scan · full note text'
+                        : `${result.analytics.untitled_count} untitled · ${result.analytics.excluded_watchlist_count} watchlist`}
                     </div>
                   </div>
                 </div>

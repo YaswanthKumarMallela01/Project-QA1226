@@ -334,6 +334,33 @@ def _recall_prompts(
     return system_prompt, prompt
 
 
+def _relevant_excerpt(text: str, query: str, max_chars: int = 2400) -> str:
+    """
+    Preserve full short/medium notes untruncated (up to `max_chars`), and for ultra-long notes
+    build a keyword-centered window + head/tail instead of blindly truncating early text.
+    """
+    full = (text or "").strip()
+    if len(full) <= max_chars:
+        return full
+    q_terms = [t for t in re.findall(r"[a-z0-9'-]+", (query or "").lower()) if len(t) >= 3]
+    low = full.lower()
+    hit_pos = -1
+    for tok in q_terms:
+        idx = low.find(tok)
+        if idx >= max_chars // 2:
+            hit_pos = idx
+            break
+    if hit_pos < 0:
+        head_budget = int(max_chars * 0.72)
+        tail_budget = max_chars - head_budget - 16
+        return full[:head_budget] + "\n...[middle]...\n" + full[-tail_budget:]
+    head_len = max(250, max_chars // 3)
+    win_budget = max_chars - head_len - 24
+    win_start = max(head_len, hit_pos - win_budget // 2)
+    win_end = min(len(full), win_start + win_budget)
+    return full[:head_len] + "\n...[excerpt]...\n" + full[win_start:win_end]
+
+
 def _analytics_batch_prompts(query: str, items: list[dict[str, Any]]) -> tuple[str, str]:
     system_prompt = (
         "You verify candidate personal notes against a quantitative/enumeration Recall query (for example 'how many movies did I watch').\n"
@@ -348,8 +375,9 @@ def _analytics_batch_prompts(query: str, items: list[dict[str, Any]]) -> tuple[s
     )
     rows = "\n\n".join(
         f"note_id={it['id']} | title={it.get('title') or 'none'} | source_type={it.get('source_type') or 'unknown'} | "
-        f"source_title={it.get('source_title') or 'none'} | author={it.get('author_or_speaker') or 'none'} | saved_at={it.get('saved_at')}\n"
-        + _wrap_untrusted_text("NOTE_DATA", str(it.get("raw_text") or "")[:500])
+        f"source_title={it.get('source_title') or 'none'} | topics={','.join(it.get('topics') or []) or 'none'} | "
+        f"author={it.get('author_or_speaker') or 'none'} | saved_at={it.get('saved_at')}\n"
+        + _wrap_untrusted_text("NOTE_DATA", _relevant_excerpt(str(it.get("raw_text") or ""), query, max_chars=2400))
         for it in items
     )
     prompt = f"Analytics Query:\n{_wrap_untrusted_text('QUERY', query)}\n\nCandidate batch:\n{rows}"
@@ -370,7 +398,7 @@ def _map_batch_prompts(
     rows = "\n\n".join(
         f"note_id={n['id']} | title={n.get('title') or 'untitled'} | author={n.get('author_or_speaker') or 'self'} | "
         f"source={n.get('source_title') or 'none'} | saved_at={n.get('saved_at')}\n"
-        + _wrap_untrusted_text("NOTE_DATA", str(n.get("raw_text") or "")[:700])
+        + _wrap_untrusted_text("NOTE_DATA", _relevant_excerpt(str(n.get("raw_text") or ""), query, max_chars=1600))
         for n in notes
     )
     prompt = (

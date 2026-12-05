@@ -24,7 +24,9 @@ from app.services.gemini_client import (
     get_gemini_provider,
 )
 from app.services.recall_analytics import (
+    _STOPWORDS as _QUERY_STOPWORDS,
     classify_recall_intent,
+    extract_literal_term_query,
     gather_uncapped_analytics_notes,
     rerank_candidates,
     verify_and_aggregate_analytics,
@@ -409,7 +411,9 @@ def hybrid_retrieve_notes(
 
         # Also run OR-joined token tsquery if strict AND returned very few results
         if len(fts_ranked) < 5:
-            tokens = [t for t in cleaned_q.split() if len(t) >= 3][:8]
+            raw_tokens = [t for t in cleaned_q.split() if len(t) >= 3]
+            content_tokens = [t for t in raw_tokens if t.lower() not in _QUERY_STOPWORDS]
+            tokens = (content_tokens or raw_tokens)[:10]
             if tokens:
                 or_expr = " | ".join(tokens)
                 or_tsq = func.to_tsquery("simple", or_expr)
@@ -428,7 +432,9 @@ def hybrid_retrieve_notes(
     # 3. pg_trgm fuzzy similarity (full query + keyword word_similarity for misspelled/half-remembered quotes)
     trgm_ranked: list[tuple[uuid.UUID, float]] = []
     if cleaned_q:
-        tokens = [t for t in cleaned_q.split() if len(t) >= 4][:6]
+        raw_trgm_tokens = [t for t in cleaned_q.split() if len(t) >= 4]
+        content_trgm_tokens = [t for t in raw_trgm_tokens if t.lower() not in _QUERY_STOPWORDS]
+        tokens = (content_trgm_tokens or raw_trgm_tokens)[:6]
         sim_terms = [
             func.word_similarity(cleaned_q, Note.raw_text),
             func.word_similarity(cleaned_q, func.coalesce(Note.title, "")),
@@ -752,6 +758,13 @@ def answer_recall_query(
         )
 
         if not matched_notes:
+            lit_q = extract_literal_term_query(query)
+            window_phrase_empty = f" in {time_win.description}" if time_win else ""
+            empty_msg = (
+                f'You did not use **"{lit_q}"** in any saved note{window_phrase_empty}.'
+                if lit_q
+                else "I couldn't find any matching memories in this timeframe or scope."
+            )
             emit(
                 "Synthesizing answer",
                 "completed",
@@ -761,15 +774,16 @@ def answer_recall_query(
             return {
                 "status": "not_found",
                 "route": "analytics",
-                "message": "I couldn't find any matching memories in this timeframe or scope.",
+                "message": empty_msg,
                 "time_filter": time_win.description if time_win else None,
                 "analytics": {
                     "route": "analytics",
+                    "literal_term": lit_q,
                     "total_matching_notes": 0,
                     "unique_items_count": 0,
                     "untitled_count": 0,
                     "excluded_watchlist_count": 0,
-                    "metric_label": "unique items",
+                    "metric_label": f'occurrences of "{lit_q}"' if lit_q else "unique items",
                     "unique_items": [],
                 },
                 "diagnostics": {
@@ -802,21 +816,37 @@ def answer_recall_query(
         untitled_n = analytics_payload["untitled_count"]
         excl_n = analytics_payload["excluded_watchlist_count"]
         metric_label = analytics_payload["metric_label"]
+        lit_term = analytics_payload.get("literal_term")
         window_phrase = f" in {time_win.description}" if time_win else ""
 
         if total_n == 0:
             overview = (
-                f"I scanned {len(matched_notes)} candidate note(s){window_phrase}, "
-                + (
-                    f"and {excl_n} appeared to be future watchlist/planned notes rather than watched/completed entries."
-                    if excl_n > 0
-                    else "but none matched your query criteria."
+                f'You did not use **"{lit_term}"** in any saved note{window_phrase}.'
+                if lit_term
+                else (
+                    f"I scanned {len(matched_notes)} candidate note(s){window_phrase}, "
+                    + (
+                        f"and {excl_n} appeared to be future watchlist/planned notes rather than watched/completed entries."
+                        if excl_n > 0
+                        else "but none matched your query criteria."
+                    )
                 )
             )
             status_str = "not_found"
         else:
             named_items = analytics_payload["unique_items"]
-            if metric_label == "notes":
+            if lit_term:
+                overview = f'You used **"{lit_term}"** **{uniq_n} time(s)** across **{total_n} matching note(s)**{window_phrase}.'
+                excerpt_lines = []
+                for it in named_items[:15]:
+                    snips = " / ".join(f'"{s}"' for s in (it.get("snippets") or [])[:2])
+                    line = f"- **{it['title']}** ({it['note_count']} time{'s' if it['note_count'] != 1 else ''})"
+                    if snips:
+                        line += f": {snips}"
+                    excerpt_lines.append(line)
+                if excerpt_lines:
+                    overview += "\n\n" + "\n".join(excerpt_lines)
+            elif metric_label == "notes":
                 overview = f"You saved **{total_n} memory note(s)**{window_phrase}."
             else:
                 parts = [

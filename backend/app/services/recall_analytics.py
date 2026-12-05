@@ -25,12 +25,16 @@ from app.services.gemini_client import (
 logger = logging.getLogger("qa1226.recall_analytics")
 
 _STOPWORDS = {
-    "how", "many", "what", "which", "who", "when", "where", "why", "is", "are", "was", "were",
+    "how", "many", "much", "what", "which", "who", "when", "where", "why", "is", "are", "was", "were",
     "have", "has", "had", "did", "do", "does", "the", "a", "an", "in", "on", "at", "of", "for",
     "to", "from", "by", "with", "about", "my", "me", "i", "ive", "this", "last", "year", "month",
     "week", "today", "yesterday", "all", "every", "total", "number", "count", "list", "show",
-    "summarize", "across", "notes", "memories", "note", "memory", "wrote", "written", "saved",
-    "times", "watched", "watch", "read", "listened", "listen", "seen", "opinion", "thoughts",
+    "summarize", "across", "notes", "memories", "entries", "note", "memory", "wrote", "written", "write",
+    "saved", "times", "often", "watched", "watch", "read", "listened", "listen", "seen", "opinion", "thoughts",
+    "word", "words", "phrase", "phrases", "term", "terms", "keyword", "keywords",
+    "used", "use", "using", "mention", "mentioned", "mentions", "say", "said", "says",
+    "occur", "occurs", "occurred", "occurrence", "occurrences", "contain", "contains", "contained",
+    "include", "includes", "included", "appear", "appears", "appeared",
 }
 
 _MEDIA_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -52,9 +56,101 @@ _MEDIA_PLURALS: dict[str, str] = {
 }
 
 _GENERIC_COUNT_PATTERN = re.compile(
-    r"^\s*how\s+many\s+(?:notes?|memories|entries)\b",
+    r"^\s*how\s+many\s+(?:notes?|memories|entries)\b(?:\s+(?:did|have)\s+i\s+(?:sav(?:e|ed)|writ(?:e|ten)|creat(?:e|ed)))?",
     re.IGNORECASE,
 )
+
+_LITERAL_TERM_PATTERNS = (
+    # "word 'happy'", "the phrase bad habit", "used the word happy in all my notes"
+    re.compile(
+        r"\b(?:used?|using|wrote|write|written|mention(?:ed|s)?|said|say|contains?|had|have|occur(?:s|red)?|appear(?:s|ed)?)"
+        r"\s+(?:the\s+)?(?:words?|phrases?|terms?|keywords?)\s+[\"']?([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']?"
+        r"(?=\s+(?:in|across|from|within|during|on|over|this|last|for)\b|[?.!]|$)",
+        re.IGNORECASE,
+    ),
+    # "the word happy appear/occur/in my notes"
+    re.compile(
+        r"\b(?:the\s+)?(?:words?|phrases?|terms?|keywords?)\s+[\"']([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']"
+        r"|\b(?:the\s+)?(?:words?|phrases?|terms?|keywords?)\s+([a-z0-9][a-z0-9'-]{0,30})"
+        r"(?=\s+(?:in|across|from|within|during|on|used|written|mentioned|appear(?:s|ed)?|occur(?:s|red)?|this|last)\b|[?.!]|$)",
+        re.IGNORECASE,
+    ),
+    # "how many times did I use/write/mention/say happy in my notes?"
+    re.compile(
+        r"\bhow\s+(?:many\s+times|often)\s+(?:did|have|do)?\s*(?:i|we)?\s*"
+        r"(?:used?|wrote|write|written|mention(?:ed)?|said|say)\s+"
+        r"(?:the\s+)?(?:words?|phrases?|terms?|keywords?)?\s*[\"']?([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']?"
+        r"(?=\s+(?:in|across|from|within|during|on|over|this|last|for)\b|[?.!]|$)",
+        re.IGNORECASE,
+    ),
+    # "how many notes contain/mention/include the word happy?"
+    re.compile(
+        r"\bhow\s+many\s+(?:notes?|memories|entries)\s+"
+        r"(?:mention(?:ed|s)?|contains?|includ(?:e|es|ed)|us(?:e|es|ed)|have|with)\s+"
+        r"(?:the\s+)?(?:words?|phrases?|terms?|keywords?)?\s*[\"']?([a-z0-9][a-z0-9\s'-]{0,48}?)[\"']?"
+        r"(?=\s+(?:in|across|from|within|during|on|over|this|last|for)\b|[?.!]|$)",
+        re.IGNORECASE,
+    ),
+)
+
+_MEDIA_SINGULAR_PLURAL = {syn for syns in _MEDIA_SYNONYMS.values() for syn in syns}
+
+
+def extract_literal_term_query(query: str) -> str | None:
+    """
+    Detect explicit word/phrase occurrence counting questions such as
+    'How many times i used the word happy in all my notes?' and return the clean target term.
+    """
+    q = " ".join((query or "").strip().split())
+    if not q:
+        return None
+    if not re.search(
+        r"\b(how many|count|times|often|word|words|phrase|phrases|term|terms|keyword|keywords|occur|occurrence|occurrences|contain|contains|mention|mentioned)\b",
+        q,
+        re.IGNORECASE,
+    ):
+        return None
+
+    for pat in _LITERAL_TERM_PATTERNS:
+        m = pat.search(q)
+        if not m:
+            continue
+        candidate = next((g for g in m.groups() if g and g.strip()), "")
+        candidate = re.sub(
+            r"\s+(?:in|across|from|within)\s+(?:all\s+)?(?:of\s+)?(?:my\s+)?(?:notes?|memories|entries).*$",
+            "",
+            candidate.strip(" \"'?.!,:;"),
+            flags=re.IGNORECASE,
+        ).strip(" \"'?.!,:;")
+        low = candidate.lower()
+        if not low or len(low) < 2:
+            continue
+        # Don't steal category queries like "how many movies..." unless quotes or "word ..." were used
+        if low in _STOPWORDS or (low in _MEDIA_SINGULAR_PLURAL and "word" not in q.lower() and "phrase" not in q.lower() and '"' not in q and "'" not in q):
+            continue
+        return candidate
+    return None
+
+
+def _count_term_occurrences(raw_text: str, term: str) -> tuple[int, list[str]]:
+    text_val = raw_text or ""
+    if not text_val or not term:
+        return 0, []
+    pattern = re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE)
+    matches = list(pattern.finditer(text_val))
+    if not matches:
+        return 0, []
+    snippets: list[str] = []
+    for m in matches[:3]:
+        start = max(0, m.start() - 48)
+        end = min(len(text_val), m.end() + 48)
+        snippet = " ".join(text_val[start:end].split())
+        if start > 0:
+            snippet = "..." + snippet
+        if end < len(text_val):
+            snippet = snippet + "..."
+        snippets.append(snippet)
+    return len(matches), snippets
 
 
 def classify_recall_intent(query: str, explicit_mode: str = "auto") -> str:
@@ -187,8 +283,11 @@ def gather_uncapped_analytics_notes(
     """
     Gather all non-deleted notes in scope/time_window matching the analytics target without Top-6 truncation.
     """
+    literal_term = extract_literal_term_query(query)
     target_media, keywords, wants_watchlist = extract_media_and_keywords(query)
-    is_generic_note_count = bool(_GENERIC_COUNT_PATTERN.search(query)) and not target_media
+    is_generic_note_count = (
+        bool(_GENERIC_COUNT_PATTERN.search(query)) and not target_media and not literal_term
+    )
 
     all_in_window = list(
         db.execute(
@@ -198,6 +297,16 @@ def gather_uncapped_analytics_notes(
             .limit(max_notes)
         ).scalars().all()
     )
+
+    if literal_term:
+        matched_lit: list[Note] = []
+        sigs_lit: dict[uuid.UUID, dict[str, Any]] = {}
+        for note in all_in_window:
+            occ_count, _ = _count_term_occurrences(note.raw_text or "", literal_term)
+            if occ_count > 0:
+                matched_lit.append(note)
+                sigs_lit[note.id] = {"exact_matches": occ_count}
+        return matched_lit, sigs_lit, None, False
 
     if is_generic_note_count:
         sigs = {n.id: {"sql_window": 1.0} for n in all_in_window}
@@ -315,7 +424,47 @@ def verify_and_aggregate_analytics(
     verdicts_by_id: dict[uuid.UUID, AnalyticsItemVerdict] = {}
     ambiguous_notes: list[Note] = []
 
-    is_generic_note_count = bool(_GENERIC_COUNT_PATTERN.search(query)) and not target_media
+    literal_term = extract_literal_term_query(query)
+    is_generic_note_count = bool(_GENERIC_COUNT_PATTERN.search(query)) and not target_media and not literal_term
+
+    if literal_term:
+        confirmed_lit: list[tuple[Note, AnalyticsItemVerdict]] = []
+        note_entries: list[dict[str, Any]] = []
+        total_occurrences = 0
+        for note in notes:
+            occ_count, snippets = _count_term_occurrences(note.raw_text or "", literal_term)
+            if occ_count <= 0:
+                continue
+            total_occurrences += occ_count
+            note_title = (note.title or note.raw_text[:48]).strip()
+            snippet_str = " | ".join(snippets[:2])
+            verdict = AnalyticsItemVerdict(
+                note_id=str(note.id),
+                matches_query=True,
+                item_title=note_title,
+                activity_status="watched_or_completed",
+                reason=f"Used '{literal_term}' {occ_count} time(s): {snippet_str}",
+            )
+            confirmed_lit.append((note, verdict))
+            note_entries.append(
+                {
+                    "title": note_title,
+                    "note_count": occ_count,
+                    "note_ids": [str(note.id)],
+                    "snippets": snippets,
+                }
+            )
+        note_entries.sort(key=lambda it: it["note_count"], reverse=True)
+        return confirmed_lit, {
+            "route": "analytics",
+            "literal_term": literal_term,
+            "total_matching_notes": len(confirmed_lit),
+            "unique_items_count": total_occurrences,
+            "untitled_count": 0,
+            "excluded_watchlist_count": 0,
+            "metric_label": f'occurrences of "{literal_term}"',
+            "unique_items": note_entries,
+        }
 
     for note in notes:
         sig = sigs.get(note.id, {})
@@ -363,6 +512,7 @@ def verify_and_aggregate_analytics(
                 "source_type": n.source_type,
                 "source_title": n.source_title,
                 "author_or_speaker": n.author_or_speaker,
+                "topics": n.topics or [],
                 "raw_text": n.raw_text,
                 "saved_at": format_dt(n.created_at, user.timezone),
             }

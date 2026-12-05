@@ -23,6 +23,12 @@ from app.services.gemini_client import (
     RecallAnswerSchema,
     get_gemini_provider,
 )
+from app.services.recall_analytics import (
+    classify_recall_intent,
+    gather_uncapped_analytics_notes,
+    rerank_candidates,
+    verify_and_aggregate_analytics,
+)
 
 logger = logging.getLogger("qa1226.retrieval")
 
@@ -183,6 +189,35 @@ def parse_time_filter(
         except ValueError:
             pass
 
+    if re.search(r"\bthis year\b", q):
+        first_day = today.replace(month=1, day=1)
+        s, _ = _local_day_bounds(first_day, tz)
+        return TimeWindow(s, now_local.astimezone(timezone.utc), f"this year ({today.year})")
+
+    if re.search(r"\blast year\b", q):
+        last_yr = today.year - 1
+        first_day = today.replace(year=last_yr, month=1, day=1)
+        last_day = today.replace(year=last_yr, month=12, day=31)
+        s, _ = _local_day_bounds(first_day, tz)
+        _, e = _local_day_bounds(last_day, tz)
+        return TimeWindow(s, e, f"last year ({last_yr})")
+
+    m_months = re.search(r"\b(?:past|last)\s+(\d+)\s+months?\b", q)
+    if m_months:
+        months = max(1, min(60, int(m_months.group(1))))
+        start_d = today - timedelta(days=30 * months)
+        s, _ = _local_day_bounds(start_d, tz)
+        return TimeWindow(s, now_local.astimezone(timezone.utc), f"past {months} month(s)")
+
+    m_yr = re.search(r"\b(?:in|during|from)\s+(20\d{2}|19\d{2})\b", q)
+    if m_yr:
+        yr = int(m_yr.group(1))
+        first_day = today.replace(year=yr, month=1, day=1)
+        last_day = today.replace(year=yr, month=12, day=31)
+        s, _ = _local_day_bounds(first_day, tz)
+        _, e = _local_day_bounds(last_day, tz)
+        return TimeWindow(s, e, f"{yr}")
+
     return None
 
 
@@ -230,6 +265,7 @@ def hybrid_retrieve_notes(
     query: str,
     *,
     limit: int = 8,
+    pool_limit: int = 25,
     scope_type: str | None = None,
     scope_value: str | None = None,
     scope_note_id: uuid.UUID | None = None,
@@ -447,7 +483,8 @@ def hybrid_retrieve_notes(
         )
         return [], time_win
 
-    ordered_ids = sorted(rrf_scores.keys(), key=lambda nid: rrf_scores[nid], reverse=True)[:limit]
+    pool_target = max(limit, pool_limit)
+    ordered_ids = sorted(rrf_scores.keys(), key=lambda nid: rrf_scores[nid], reverse=True)[:pool_target]
     notes_by_id = {
         n.id: n
         for n in db.execute(
@@ -455,18 +492,21 @@ def hybrid_retrieve_notes(
         ).scalars().all()
     }
 
-    results: list[tuple[Note, float, dict[str, Any]]] = []
+    raw_pool: list[tuple[Note, float, dict[str, Any]]] = []
     for nid in ordered_ids:
         if nid in notes_by_id:
-            results.append((notes_by_id[nid], rrf_scores[nid], signals.get(nid, {})))
+            raw_pool.append((notes_by_id[nid], rrf_scores[nid], signals.get(nid, {})))
+
+    results = rerank_candidates(query, raw_pool, limit=limit)
     search_ms = int((pytime.monotonic() - search_t0) * 1000)
+    top_rerank = results[0][1] if results else 0.0
     emit(
         "Hybrid search",
         "completed",
-        f"Matched {len(results)} candidate note(s) via RRF in {search_ms}ms.",
+        f"RRF pool ({len(raw_pool)}) reranked to top {len(results)} candidate(s) in {search_ms}ms.",
         trace_line=(
-            f"[postgres] RRF top-{len(results)} retrieved in {search_ms}ms "
-            f"(vec={len(vector_ranked)}, fts={len(fts_ranked)}, trgm={len(trgm_ranked)})"
+            f"[rerank] RRF top-{len(raw_pool)} (vec={len(vector_ranked)}, fts={len(fts_ranked)}, trgm={len(trgm_ranked)}) "
+            f"-> Stage-2 top-{len(results)} (best={top_rerank:.3f}) in {search_ms}ms"
         ),
         candidates=len(results),
     )
@@ -615,6 +655,7 @@ def answer_recall_query(
     query: str,
     *,
     allow_general_knowledge: bool = False,
+    mode: str = "auto",
     scope_type: str | None = None,
     scope_value: str | None = None,
     scope_note_id: uuid.UUID | None = None,
@@ -626,6 +667,7 @@ def answer_recall_query(
     cfg = settings or get_settings()
     gem = provider or get_gemini_provider(cfg)
     t0 = run_t0 if run_t0 is not None else pytime.monotonic()
+    route = classify_recall_intent(query, explicit_mode=mode)
 
     def emit(
         stage: str,
@@ -654,11 +696,205 @@ def answer_recall_query(
             payload["ephemeral_delta"] = True
         on_progress(payload)
 
+    # Path B: SQL Counting, Enumeration & Entity Aggregation (uncapped across all matching notes)
+    if route == "analytics":
+        time_win = parse_time_filter(query, user.timezone)
+        scope_desc = f"{scope_type}={scope_value}" if scope_type and scope_value else "all_memories"
+        emit(
+            "Parsing query",
+            "completed",
+            f"Route: SQL Analytics · Scope: {scope_desc}"
+            + (f" · Time filter: {time_win.description}" if time_win else ""),
+            trace_line=(
+                f"[router] Selected SQL Analytics path ({len(query)} chars, {scope_desc}"
+                + (f", window={time_win.description}" if time_win else "")
+                + ")"
+            ),
+        )
+        base_filters = _base_note_filters(
+            user.id,
+            time_window=time_win,
+            scope_type=scope_type,
+            scope_value=scope_value,
+            scope_note_id=scope_note_id,
+        )
+        embed_name, embed_mode = gem.resolved_embed_model()
+        emit(
+            "Embedding query",
+            "in_progress",
+            f"Preparing uncapped vector + metadata scan ({embed_name})...",
+            embed_model=embed_name,
+        )
+        search_t0 = pytime.monotonic()
+        matched_notes, analytics_sigs, target_media, wants_watchlist = gather_uncapped_analytics_notes(
+            db,
+            user,
+            query,
+            base_filters,
+            gem=gem,
+            settings=cfg,
+            max_notes=500,
+        )
+        emit(
+            "Embedding query",
+            "completed",
+            f"Scanned embeddings & indexes across {embed_mode} mode ({embed_name}).",
+            trace_line=f"[vector] Uncapped analytics similarity scan via {embed_name} ({embed_mode})",
+            embed_model=embed_name,
+        )
+        search_ms = int((pytime.monotonic() - search_t0) * 1000)
+        emit(
+            "Hybrid search",
+            "completed",
+            f"Found {len(matched_notes)} uncapped candidate(s) in {search_ms}ms (no Top-6 limit).",
+            trace_line=f"[postgres] Uncapped SQL + entity scan returned {len(matched_notes)} notes in {search_ms}ms",
+            candidates=len(matched_notes),
+        )
+
+        if not matched_notes:
+            emit(
+                "Synthesizing answer",
+                "completed",
+                "0 matching notes found in this scope/timeframe.",
+                trace_line="[analytics] Count result: 0 notes, 0 unique items",
+            )
+            return {
+                "status": "not_found",
+                "route": "analytics",
+                "message": "I couldn't find any matching memories in this timeframe or scope.",
+                "time_filter": time_win.description if time_win else None,
+                "analytics": {
+                    "route": "analytics",
+                    "total_matching_notes": 0,
+                    "unique_items_count": 0,
+                    "untitled_count": 0,
+                    "excluded_watchlist_count": 0,
+                    "metric_label": "unique items",
+                    "unique_items": [],
+                },
+                "diagnostics": {
+                    "route": "analytics",
+                    "pool_candidates": 0,
+                    "final_candidates": 0,
+                    "embed_model": embed_name,
+                },
+                "matches": [],
+                "closest_matches": [],
+                "general_knowledge": None,
+            }
+
+        confirmed, analytics_payload = verify_and_aggregate_analytics(
+            db,
+            user,
+            query,
+            matched_notes,
+            analytics_sigs,
+            target_media=target_media,
+            wants_watchlist=wants_watchlist,
+            gem=gem,
+            settings=cfg,
+            format_dt=_format_local_dt,
+            emit=emit,
+        )
+
+        total_n = analytics_payload["total_matching_notes"]
+        uniq_n = analytics_payload["unique_items_count"]
+        untitled_n = analytics_payload["untitled_count"]
+        excl_n = analytics_payload["excluded_watchlist_count"]
+        metric_label = analytics_payload["metric_label"]
+        window_phrase = f" in {time_win.description}" if time_win else ""
+
+        if total_n == 0:
+            overview = (
+                f"I scanned {len(matched_notes)} candidate note(s){window_phrase}, "
+                + (
+                    f"and {excl_n} appeared to be future watchlist/planned notes rather than watched/completed entries."
+                    if excl_n > 0
+                    else "but none matched your query criteria."
+                )
+            )
+            status_str = "not_found"
+        else:
+            named_items = analytics_payload["unique_items"]
+            if metric_label == "notes":
+                overview = f"You saved **{total_n} memory note(s)**{window_phrase}."
+            else:
+                parts = [
+                    f"Across **{total_n} matching note(s)**{window_phrase}, you have **{uniq_n} distinct titled {metric_label.replace('unique ', '')}**"
+                ]
+                if untitled_n > 0:
+                    parts.append(f"plus **{untitled_n} untitled watch note(s)**")
+                overview = " ".join(parts) + "."
+                if excl_n > 0:
+                    overview += f" ({excl_n} watchlist/planned note(s) were excluded from your completed count.)"
+                if named_items:
+                    listed = ", ".join(
+                        f"{it['title']}" + (f" ({it['note_count']} notes)" if it["note_count"] > 1 else "")
+                        for it in named_items[:15]
+                    )
+                    suffix = f", and {len(named_items) - 15} more" if len(named_items) > 15 else ""
+                    overview += f"\n\nIdentified titles: {listed}{suffix}."
+            status_str = "matched"
+
+        emit(
+            "Synthesizing answer",
+            "completed",
+            f"Aggregated {uniq_n} {metric_label} across {total_n} confirmed note(s).",
+            trace_line=f"[analytics] Final count: unique={uniq_n}, total_notes={total_n}, excluded_watchlist={excl_n}",
+        )
+
+        notes_map_a = {str(n.id): n for n, _ in confirmed}
+        cards_a = []
+        for note, verdict in confirmed[:15]:
+            cards_a.append(
+                {
+                    "note_id": str(note.id),
+                    "original_text": note.raw_text,
+                    "short_summary": _sanitize_uuid_references(
+                        note.summary or note.raw_text[:220], notes_map_a, user.timezone
+                    ),
+                    "author_or_speaker": note.author_or_speaker or "not recorded",
+                    "source_title": verdict.item_title or note.source_title or "not recorded",
+                    "note_type": note.note_type or "not recorded",
+                    "saved_at": _format_local_dt(note.created_at, user.timezone),
+                    "edited_at": _format_local_dt(note.updated_at, user.timezone) if note.updated_at else None,
+                    "confidence": "high",
+                    "confidence_reason": verdict.reason or "Confirmed by SQL & entity analytics pass.",
+                    "label": "watchlist" if verdict.activity_status == "planned_or_watchlist" else None,
+                    "title": note.title,
+                    "signals": analytics_sigs.get(note.id, {}),
+                }
+            )
+
+        return {
+            "status": status_str,
+            "route": "analytics",
+            "message": overview,
+            "time_filter": time_win.description if time_win else None,
+            "analytics": analytics_payload,
+            "diagnostics": {
+                "route": "analytics",
+                "scanned_candidates": len(matched_notes),
+                "confirmed_notes": total_n,
+                "unique_items_count": uniq_n,
+                "embed_model": embed_name,
+            },
+            "matches": cards_a,
+            "closest_matches": [],
+            "general_knowledge": None,
+        }
+
+    # Path A (Focused Top-6 / Reranked Top-25) & Path C (Deep Reflection / Map-Reduce)
+    is_deep = route == "deep"
+    target_limit = 60 if is_deep else (12 if scope_type in ("author", "source", "topic") else 6)
+    target_pool = 60 if is_deep else 25
+
     retrieved, time_win = hybrid_retrieve_notes(
         db,
         user,
         query,
-        limit=12 if scope_type in ("author", "source", "topic") else 6,
+        limit=target_limit,
+        pool_limit=target_pool,
         scope_type=scope_type,
         scope_value=scope_value,
         scope_note_id=scope_note_id,
@@ -667,6 +903,8 @@ def answer_recall_query(
         on_progress=on_progress,
         run_t0=t0,
     )
+
+    embed_name, _ = gem.resolved_embed_model()
 
     if not retrieved:
         emit(
@@ -677,8 +915,14 @@ def answer_recall_query(
         )
         return {
             "status": "not_found",
+            "route": route,
             "message": "I couldn't find this in your memory.",
             "time_filter": time_win.description if time_win else None,
+            "diagnostics": {
+                "route": route,
+                "final_candidates": 0,
+                "embed_model": embed_name,
+            },
             "matches": [],
             "closest_matches": [],
             "general_knowledge": None,
@@ -686,6 +930,51 @@ def answer_recall_query(
 
     notes_map = {str(n.id): n for n, _, _ in retrieved}
     scores_map = {str(n.id): (sc, sig) for n, sc, sig in retrieved}
+
+    batch_summaries: list[str] | None = None
+    synthesis_notes = retrieved
+    if is_deep and len(retrieved) > 6:
+        batch_size = 12
+        total_batches = (len(retrieved) + batch_size - 1) // batch_size
+        batch_summaries = []
+        emit(
+            "Synthesizing answer",
+            "in_progress",
+            f"Deep Reflection Map-Reduce across {len(retrieved)} memories ({total_batches} batch(es))...",
+            trace_line=f"[map-reduce] Map stage across {len(retrieved)} candidates ({total_batches} batch(es))",
+        )
+        for b_idx in range(total_batches):
+            slice_items = retrieved[b_idx * batch_size : (b_idx + 1) * batch_size]
+            batch_payload = [
+                {
+                    "id": str(n.id),
+                    "title": n.title,
+                    "summary": n.summary,
+                    "raw_text": n.raw_text,
+                    "author_or_speaker": n.author_or_speaker,
+                    "source_title": n.source_title,
+                    "saved_at": _format_local_dt(n.created_at, user.timezone),
+                }
+                for n, _, _ in slice_items
+            ]
+            try:
+                check_and_consume_ai_call(db, user, calls=1, settings=cfg)
+                map_res = gem.summarize_map_batch(query, batch_payload, b_idx, total_batches)
+                db.commit()
+                pts = " | ".join(map_res.key_points[:3])
+                batch_summaries.append(f"{map_res.batch_summary}" + (f" Key points: {pts}" if pts else ""))
+            except GeminiUnavailableError:
+                db.rollback()
+                batch_summaries.append(
+                    f"Batch {b_idx + 1}: " + "; ".join((n.title or n.raw_text[:60]) for n, _, _ in slice_items[:5])
+                )
+            emit(
+                "Synthesizing answer",
+                "in_progress",
+                f"Map batch {b_idx + 1}/{total_batches} summarized; running Reduce synthesis...",
+                trace_line=f"[map-reduce] Map batch {b_idx + 1}/{total_batches} done",
+            )
+        synthesis_notes = retrieved[:12]
 
     candidates_payload = [
         {
@@ -697,7 +986,7 @@ def answer_recall_query(
             "note_type": n.note_type,
             "saved_at": _format_local_dt(n.created_at, user.timezone),
         }
-        for n, _, _ in retrieved
+        for n, _, _ in synthesis_notes
     ]
 
     llm_plan: RecallAnswerSchema | None = None
@@ -719,7 +1008,7 @@ def answer_recall_query(
         "Synthesizing answer",
         "in_progress",
         f"Streaming synthesis from {cfg.active_chat_model} across {len(candidates_payload)} candidate(s)...",
-        trace_line=f"[{cfg.active_ai_provider}] POST /api/chat model={cfg.active_chat_model} candidates={len(candidates_payload)} stream=true",
+        trace_line=f"[{cfg.active_ai_provider}] POST /api/chat model={cfg.active_chat_model} route={route} candidates={len(candidates_payload)} stream=true",
         phase="connect",
     )
     last_phase_logged: str | None = None
@@ -788,6 +1077,7 @@ def answer_recall_query(
             allow_general_knowledge=allow_general_knowledge,
             user_about_me=user.about_me,
             user_name=user.name,
+            batch_summaries=batch_summaries,
             on_event=on_model_event,
         )
         db.commit()
@@ -808,6 +1098,23 @@ def answer_recall_query(
             trace_line=f"[warn] AI synthesis paused ({llm_error[:110]}); using hybrid RRF fallback",
         )
 
+    diagnostics_payload = {
+        "route": route,
+        "pool_limit": target_pool,
+        "final_candidates": len(retrieved),
+        "map_batches": len(batch_summaries) if batch_summaries else 0,
+        "embed_model": embed_name,
+        "persona_chars": len((user.about_me or "").strip()),
+        "candidates": [
+            {
+                "note_id": str(n.id),
+                "title": n.title or n.raw_text[:40],
+                **(sig or {}),
+            }
+            for n, _, sig in synthesis_notes
+        ],
+    }
+
     def build_card(note: Note, confidence: str, reason: str, summary_override: str | None = None, is_closest: bool = False) -> dict[str, Any]:
         clean_summary = _sanitize_uuid_references(
             summary_override or note.summary or (note.raw_text[:220] + ("..." if len(note.raw_text) > 220 else "")),
@@ -815,6 +1122,7 @@ def answer_recall_query(
             user.timezone,
         )
         clean_reason = _sanitize_uuid_references(reason, notes_map, user.timezone)
+        _, note_sigs = scores_map.get(str(note.id), (0.0, {}))
         return {
             "note_id": str(note.id),
             "original_text": note.raw_text,  # Verbatim original text strictly from DB
@@ -828,6 +1136,7 @@ def answer_recall_query(
             "confidence_reason": clean_reason,
             "label": "closest matches, not confirmed" if is_closest else None,
             "title": note.title,
+            "signals": note_sigs,
         }
 
     if llm_plan is not None:
@@ -838,13 +1147,15 @@ def answer_recall_query(
         )
         if not llm_plan.found_strong_match:
             closest = []
-            for n, sc, sig in retrieved[:3]:
+            for n, sc, sig in synthesis_notes[:3]:
                 conf, reason = _compute_heuristic_confidence(sc, sig)
                 closest.append(build_card(n, "low" if conf == "low" else conf, reason, is_closest=True))
             return {
                 "status": "not_found",
+                "route": route,
                 "message": "I couldn't find this in your memory.",
                 "time_filter": time_win.description if time_win else None,
+                "diagnostics": diagnostics_payload,
                 "matches": [],
                 "closest_matches": closest,
                 "general_knowledge": (
@@ -868,7 +1179,7 @@ def answer_recall_query(
                     )
                 )
         if not cards:
-            top_n, top_sc, top_sig = retrieved[0]
+            top_n, top_sc, top_sig = synthesis_notes[0]
             conf, reason = _compute_heuristic_confidence(top_sc, top_sig)
             cards.append(build_card(top_n, conf, reason))
 
@@ -876,8 +1187,10 @@ def answer_recall_query(
 
         return {
             "status": "matched",
+            "route": route,
             "message": clean_message,
             "time_filter": time_win.description if time_win else None,
+            "diagnostics": diagnostics_payload,
             "matches": cards,
             "closest_matches": [],
             "general_knowledge": (
@@ -890,7 +1203,7 @@ def answer_recall_query(
     # Deterministic fallback when Gemini chat is unavailable: still surface grounded hybrid matches!
     cards = []
     strong_found = False
-    for n, sc, sig in retrieved[:3]:
+    for n, sc, sig in synthesis_notes[:3]:
         conf, reason = _compute_heuristic_confidence(sc, sig)
         if conf in ("high", "medium"):
             strong_found = True
@@ -899,19 +1212,23 @@ def answer_recall_query(
     if not strong_found:
         return {
             "status": "not_found",
+            "route": route,
             "message": "I couldn't find this in your memory.",
             "time_filter": time_win.description if time_win else None,
+            "diagnostics": diagnostics_payload,
             "matches": [],
             "closest_matches": cards,
             "general_knowledge": None,
             "llm_degraded": llm_error is not None,
         }
 
-    titles_summary = ", ".join(_note_human_label(n, user.timezone) for n, _, _ in retrieved[:3])
+    titles_summary = ", ".join(_note_human_label(n, user.timezone) for n, _, _ in synthesis_notes[:3])
     return {
         "status": "matched",
+        "route": route,
         "message": f"Here are the closest matching memories from your notes ({titles_summary}).",
         "time_filter": time_win.description if time_win else None,
+        "diagnostics": diagnostics_payload,
         "matches": cards,
         "closest_matches": [],
         "general_knowledge": None,

@@ -30,6 +30,7 @@ router = APIRouter(prefix="/api/recall", tags=["recall"])
 class RecallRequest(BaseModel):
     query: str = Field(min_length=1, max_length=1000)
     allow_general_knowledge: bool = False
+    mode: str = Field(default="auto")
     scope_type: str | None = None
     scope_value: str | None = None
     scope_note_id: str | None = None
@@ -98,6 +99,7 @@ def _run_recall_and_save_history(
         user,
         payload.query.strip(),
         allow_general_knowledge=payload.allow_general_knowledge,
+        mode=payload.mode,
         scope_type=payload.scope_type,
         scope_value=payload.scope_value,
         scope_note_id=note_uuid,

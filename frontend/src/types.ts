@@ -56,6 +56,24 @@ export interface NoteRevision {
   created_at: string;
 }
 
+export type RecallMode = 'auto' | 'focused' | 'analytics' | 'deep';
+
+export interface RecallAnalyticsItem {
+  title: string;
+  note_count: number;
+  note_ids: string[];
+}
+
+export interface RecallAnalyticsSummary {
+  route: string;
+  total_matching_notes: number;
+  unique_items_count: number;
+  untitled_count: number;
+  excluded_watchlist_count: number;
+  metric_label: string;
+  unique_items: RecallAnalyticsItem[];
+}
+
 export interface RecallMatch {
   note_id: string;
   original_text: string;
@@ -69,6 +87,7 @@ export interface RecallMatch {
   confidence_reason: string;
   label?: string | null;
   title?: string | null;
+  signals?: Record<string, number>;
 }
 
 export interface RecallHistoryItem {
@@ -88,8 +107,11 @@ export interface RecallHistoryItem {
 
 export interface RecallResponse {
   status: 'matched' | 'not_found';
+  route?: string;
   message: string;
   time_filter?: string | null;
+  analytics?: RecallAnalyticsSummary | null;
+  diagnostics?: Record<string, unknown> | null;
   matches: RecallMatch[];
   closest_matches: RecallMatch[];
   general_knowledge?: { label: string; text: string } | null;

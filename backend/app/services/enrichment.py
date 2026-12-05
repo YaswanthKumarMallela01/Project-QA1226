@@ -154,6 +154,11 @@ def sync_note_entities(db: Session, note: Note) -> None:
             )
             db.add(ent)
             db.flush()
+        elif etype == "source" and note.source_type:
+            existing_meta = dict(ent.extra_metadata or {})
+            if existing_meta.get("source_type") != note.source_type:
+                existing_meta["source_type"] = note.source_type
+                ent.extra_metadata = existing_meta
 
         db.add(
             NoteEntity(

@@ -296,6 +296,22 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
                 state="visible", timeout=5000
             )
 
+            # 7b. Issue #3 Recall Intent Router controls + uncapped SQL counting summary UI
+            page.get_by_role("link", name="Recall").click()
+            for mode_label in ("Auto Router", "Focused Top-6", "Counting & SQL", "Deep Reflection (Map-Reduce)"):
+                page.get_by_role("button", name=mode_label).wait_for(state="visible", timeout=5000)
+            page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").fill(
+                "How many notes did I save this year?"
+            )
+            page.get_by_role("button", name="Ask memory").click()
+            page.get_by_test_id("recall-pipeline").get_by_text("100%", exact=True).wait_for(
+                state="visible", timeout=10000
+            )
+            page.get_by_text("SQL Analytics", exact=True).wait_for(state="visible", timeout=5000)
+            analytics_box = page.get_by_test_id("recall-analytics-summary")
+            analytics_box.wait_for(state="visible", timeout=5000)
+            assert "4" in analytics_box.inner_text()
+
             # 8. Logout
             page.get_by_role("button", name="Log out").click()
             page.locator("#login-email").wait_for(state="visible", timeout=5000)

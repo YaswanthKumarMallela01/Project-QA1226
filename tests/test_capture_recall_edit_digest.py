@@ -937,3 +937,217 @@ def test_ollama_nomic_embed_prefix_and_resolved_model(monkeypatch):
         "search_query: focus without distraction",
     ]
 
+
+def test_recall_analytics_year_counting_and_map_reduce(db_session):
+    from app.services.gemini_client import (
+        AnalyticsBatchSchema,
+        AnalyticsItemVerdict,
+        canonical_source_type,
+    )
+    from app.services.recall_analytics import classify_recall_intent, rerank_candidates
+
+    # 1. Time filter bounds ("this year", "last year", "past N months", explicit year)
+    anchor = datetime(2026, 12, 5, 4, 0, tzinfo=timezone.utc)
+    tw_this_year = parse_time_filter("How many movies have I watched this year?", "Asia/Kolkata", now_utc=anchor)
+    assert tw_this_year is not None
+    assert "2026" in tw_this_year.description
+    assert tw_this_year.start_utc < anchor <= tw_this_year.end_utc
+
+    tw_last_year = parse_time_filter("movies I watched last year", "Asia/Kolkata", now_utc=anchor)
+    assert tw_last_year is not None and "2025" in tw_last_year.description
+
+    tw_months = parse_time_filter("books in the past 3 months", "Asia/Kolkata", now_utc=anchor)
+    assert tw_months is not None and "past 3 month" in tw_months.description
+
+    tw_year_lit = parse_time_filter("movies watched in 2025", "Asia/Kolkata", now_utc=anchor)
+    assert tw_year_lit is not None and "2025" in tw_year_lit.description
+
+    # 2. Canonical source type normalization & Extraction sanitization
+    assert canonical_source_type("Film") == "movie"
+    assert canonical_source_type("cinema") == "movie"
+    assert canonical_source_type("novel") == "book"
+    sanitized = sanitize_extraction(
+        NoteExtractionSchema(
+            title="Interstellar Note",
+            summary="Visual sci-fi masterpiece.",
+            note_type="thought",
+            source_title="Interstellar",
+            source_type="Film",
+            importance=4,
+            importance_reason="High aesthetic impact.",
+        )
+    )
+    assert sanitized.source_type == "movie"
+
+    # 3. Intent router classification
+    assert classify_recall_intent("How many movies have I watched this year?") == "analytics"
+    assert classify_recall_intent("Summarize everything across all my notes about cinema") == "deep"
+    assert classify_recall_intent("What did James Clear say about habits?") == "focused"
+    assert classify_recall_intent("movies", explicit_mode="analytics") == "analytics"
+
+    # 4. Stage-2 Reranker reorders Top-25 pool by exact bigram/term coverage + vector + pin
+    user = _create_user(db_session, email="analytics@example.com")
+    n_low_rrf = create_note_raw(db_session, user, "Deep thoughts on quiet systems design in daily habits.")
+    n_high_rrf = create_note_raw(db_session, user, "Random unfocused note with unrelated topics.")
+    n_low_rrf.is_pinned = True
+    db_session.commit()
+    reranked = rerank_candidates(
+        "quiet systems design",
+        [
+            (n_high_rrf, 0.032, {"vector": 0.18, "fts": 0.0, "trigram": 0.05}),
+            (n_low_rrf, 0.025, {"vector": 0.85, "fts": 0.25, "trigram": 0.40}),
+        ],
+        limit=2,
+    )
+    assert reranked[0][0].id == n_low_rrf.id
+    assert "rerank" in reranked[0][2]
+
+    # 5. End-to-end uncapped SQL + Gemma 4 counting past Top-6 limit & Deep Map-Reduce
+    class AnalyticsMovieFakeProvider(FakeGeminiProvider):
+        def __init__(self):
+            super().__init__(fail=False)
+            self.last_batch_summaries: list[str] | None = None
+            self.verified_batches = 0
+
+        def answer_recall(
+            self,
+            query: str,
+            candidates: list[dict[str, str | None]],
+            *,
+            allow_general_knowledge: bool = False,
+            user_about_me: str | None = None,
+            user_name: str | None = None,
+            batch_summaries: list[str] | None = None,
+        ) -> RecallAnswerSchema:
+            self.last_batch_summaries = batch_summaries
+            return super().answer_recall(
+                query,
+                candidates,
+                allow_general_knowledge=allow_general_knowledge,
+                user_about_me=user_about_me,
+                user_name=user_name,
+            )
+
+        def verify_analytics_batch(self, query: str, items: list[dict]) -> AnalyticsBatchSchema:
+            self.verified_batches += 1
+            verdicts: list[AnalyticsItemVerdict] = []
+            for it in items:
+                raw_low = str(it.get("raw_text") or "").lower()
+                if "past lives" in raw_low:
+                    verdicts.append(
+                        AnalyticsItemVerdict(
+                            note_id=str(it["id"]),
+                            matches_query=True,
+                            item_title="Past Lives",
+                            activity_status="watched_or_completed",
+                            reason="User explicitly described watching Past Lives in theater.",
+                        )
+                    )
+                elif "oppenheimer" in raw_low:
+                    verdicts.append(
+                        AnalyticsItemVerdict(
+                            note_id=str(it["id"]),
+                            matches_query=True,
+                            item_title="Oppenheimer",
+                            activity_status="planned_or_watchlist",
+                            reason="User wants to watch this in the future (watchlist).",
+                        )
+                    )
+                else:
+                    verdicts.append(
+                        AnalyticsItemVerdict(
+                            note_id=str(it["id"]),
+                            matches_query=False,
+                            item_title=None,
+                            activity_status="thought_only",
+                            reason="Not a matching watched movie.",
+                        )
+                    )
+            return AnalyticsBatchSchema(items=verdicts)
+
+    gem = AnalyticsMovieFakeProvider()
+    now_utc = datetime.now(timezone.utc)
+
+    # 8 distinct watched movies across 9 notes this year (Interstellar appears twice)
+    watched_specs = [
+        ("Watched Interstellar tonight and loved the score.", "Interstellar", "movie"),
+        ("Rewatched Interstellar IMAX docking scene again.", "Interstellar", "Film"),
+        ("Watched Inception — layered dream architecture.", "Inception", "movie"),
+        ("Watched Dune — immense desert scale and sound.", "Dune", "movie"),
+        ("Watched Arrival — deeply moving nonlinear structure.", "Arrival", "movie"),
+        ("Watched Parasite — razor sharp social satire.", "Parasite", "movie"),
+        ("Watched The Prestige — obsession and craft.", "The Prestige", "movie"),
+        ("Loved watching Past Lives in the theater last Friday!", None, None),
+    ]
+    for raw_text, s_title, s_type in watched_specs:
+        note = create_note_raw(db_session, user, raw_text)
+        note.source_title = s_title
+        note.source_type = canonical_source_type(s_type) if s_type else None
+        note.manual_overrides = {"source_title": True, "source_type": True} if s_title else {}
+        note.created_at = now_utc - timedelta(hours=1)
+        db_session.commit()
+        enrich_note(db_session, note.id, provider=gem)
+
+    # 9th movie note in current year -> Everything Everywhere All at Once
+    n9 = create_note_raw(db_session, user, "Watched Everything Everywhere All at Once — wild multiverse heart.")
+    n9.source_title = "Everything Everywhere All at Once"
+    n9.source_type = "movie"
+    n9.manual_overrides = {"source_title": True, "source_type": True}
+    n9.created_at = now_utc - timedelta(minutes=30)
+    db_session.commit()
+    enrich_note(db_session, n9.id, provider=gem)
+
+    # Watchlist movie in current year -> MUST be excluded from watched count
+    n_watch = create_note_raw(db_session, user, "I really want to watch Oppenheimer in 70mm soon.")
+    n_watch.source_title = "Oppenheimer"
+    n_watch.source_type = "movie"
+    n_watch.manual_overrides = {"source_title": True, "source_type": True}
+    n_watch.created_at = now_utc - timedelta(minutes=20)
+    db_session.commit()
+    enrich_note(db_session, n_watch.id, provider=gem)
+
+    # Backdated movie from last year -> MUST be excluded by "this year" filter
+    n_old = create_note_raw(db_session, user, "Watched The Matrix last year and still think about it.")
+    n_old.source_title = "The Matrix"
+    n_old.source_type = "movie"
+    n_old.manual_overrides = {"source_title": True, "source_type": True}
+    n_old.created_at = now_utc.replace(year=now_utc.year - 1)
+    db_session.commit()
+    enrich_note(db_session, n_old.id, provider=gem)
+
+    # Uncapped SQL Analytics counting ("this year" -> breaks cleanly past Top-6!)
+    res = answer_recall_query(
+        db_session,
+        user,
+        "How many movies have I watched this year?",
+        mode="auto",
+        provider=gem,
+    )
+    assert res["status"] == "matched"
+    assert res["route"] == "analytics"
+    assert res["analytics"] is not None
+    assert res["analytics"]["total_matching_notes"] == 9
+    assert res["analytics"]["unique_items_count"] == 8
+    assert res["analytics"]["excluded_watchlist_count"] == 1
+    titles = {it["title"]: it["note_count"] for it in res["analytics"]["unique_items"]}
+    assert titles.get("Interstellar") == 2
+    assert "Past Lives" in titles
+    assert "Oppenheimer" not in titles
+    assert "The Matrix" not in titles
+    assert len(res["matches"]) == 9
+    assert gem.verified_batches >= 1
+
+    # Deep Reflection Map-Reduce synthesis across > 6 notes
+    res_deep = answer_recall_query(
+        db_session,
+        user,
+        "Summarize everything across all my notes about watched movies",
+        mode="auto",
+        provider=gem,
+    )
+    assert res_deep["route"] == "deep"
+    assert res_deep["diagnostics"]["map_batches"] >= 1
+    assert gem.last_batch_summaries is not None and len(gem.last_batch_summaries) >= 1
+    assert all("signals" in m for m in res_deep["matches"])
+
+

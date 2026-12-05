@@ -10,6 +10,7 @@ import type {
   PipelineProgressEvent,
   ProfilePayload,
   RecallHistoryItem,
+  RecallMode,
   RecallResponse,
   SocialLink,
   UserInfo,
@@ -264,6 +265,7 @@ export const api = {
   recall(payload: {
     query: string;
     allow_general_knowledge?: boolean;
+    mode?: RecallMode;
     scope_type?: string | null;
     scope_value?: string | null;
     scope_note_id?: string | null;
@@ -279,6 +281,7 @@ export const api = {
     payload: {
       query: string;
       allow_general_knowledge?: boolean;
+      mode?: RecallMode;
       scope_type?: string | null;
       scope_value?: string | null;
       scope_note_id?: string | null;

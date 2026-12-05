@@ -27,6 +27,7 @@ import type {
   PipelineTelemetry,
   RecallHistoryItem,
   RecallMatch,
+  RecallMode,
   RecallResponse,
   StageItemState,
   UserInfo,
@@ -54,6 +55,7 @@ function buildDefaultRecallStages(): Record<string, StageItemState> {
 
 interface RecallTabViewState {
   query: string;
+  recallMode?: RecallMode;
   scopeMode: ScopeMode;
   selectedAuthor: string;
   selectedNoteId: string;
@@ -148,6 +150,9 @@ export function RecallPage({ user }: RecallPageProps) {
   const [allowGeneral, setAllowGeneral] = useState<boolean>(() =>
     hasDeepLink ? false : Boolean(initialSession.allowGeneral),
   );
+  const [recallMode, setRecallMode] = useState<RecallMode>(() =>
+    hasDeepLink ? 'auto' : initialSession.recallMode || 'auto',
+  );
   const [loading, setLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -202,6 +207,7 @@ export function RecallPage({ user }: RecallPageProps) {
     try {
       const payload: RecallTabViewState = {
         query,
+        recallMode,
         scopeMode,
         selectedAuthor,
         selectedNoteId,
@@ -225,6 +231,7 @@ export function RecallPage({ user }: RecallPageProps) {
   }, [
     sessionKey,
     query,
+    recallMode,
     scopeMode,
     selectedAuthor,
     selectedNoteId,
@@ -358,6 +365,7 @@ export function RecallPage({ user }: RecallPageProps) {
         {
           query,
           allow_general_knowledge: allowGeneral,
+          mode: recallMode,
           scope_type: reqScopeType,
           scope_value: reqScopeValue,
           scope_note_id: reqScopeNoteId,
@@ -581,9 +589,35 @@ export function RecallPage({ user }: RecallPageProps) {
           </div>
         </div>
 
-        <p className="text-xs text-[#0F3D40]/75 dark:text-zinc-400 border-t border-[#A6E3E9]/50 dark:border-zinc-800 pt-2.5">
-          {m.confidence_reason}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#A6E3E9]/50 dark:border-zinc-800 pt-2.5 text-xs">
+          <p className="text-[#0F3D40]/75 dark:text-zinc-400">
+            {m.confidence_reason}
+          </p>
+          {m.signals && Object.keys(m.signals).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+              {typeof m.signals.vector === 'number' && (
+                <span className="rounded-md bg-[#E3FDFD] border border-[#A6E3E9] px-1.5 py-0.5 text-[#0F3D40] dark:bg-[#111115] dark:border-zinc-800 dark:text-zinc-300">
+                  vec {m.signals.vector.toFixed(2)}
+                </span>
+              )}
+              {typeof m.signals.fts === 'number' && m.signals.fts > 0 && (
+                <span className="rounded-md bg-[#E3FDFD] border border-[#A6E3E9] px-1.5 py-0.5 text-[#0F3D40] dark:bg-[#111115] dark:border-zinc-800 dark:text-zinc-300">
+                  fts {m.signals.fts.toFixed(2)}
+                </span>
+              )}
+              {typeof m.signals.trigram === 'number' && m.signals.trigram > 0 && (
+                <span className="rounded-md bg-[#E3FDFD] border border-[#A6E3E9] px-1.5 py-0.5 text-[#0F3D40] dark:bg-[#111115] dark:border-zinc-800 dark:text-zinc-300">
+                  trgm {m.signals.trigram.toFixed(2)}
+                </span>
+              )}
+              {typeof m.signals.rerank === 'number' && (
+                <span className="rounded-md bg-[#FF2E63]/10 border border-[#FF2E63]/35 px-1.5 py-0.5 font-bold text-[#FF2E63]">
+                  rerank {m.signals.rerank.toFixed(2)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </article>
     );
   };
@@ -739,6 +773,32 @@ export function RecallPage({ user }: RecallPageProps) {
                   </span>
                 </div>
               )}
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-[#A6E3E9]/60 dark:border-zinc-800/80 pt-2.5 text-xs font-bold">
+                <span className="text-[#0F3D40]/70 dark:text-zinc-400 mr-1">Recall mode:</span>
+                {(
+                  [
+                    { id: 'auto', label: 'Auto Router' },
+                    { id: 'focused', label: 'Focused Top-6' },
+                    { id: 'analytics', label: 'Counting & SQL' },
+                    { id: 'deep', label: 'Deep Reflection (Map-Reduce)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRecallMode(opt.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1 transition ${
+                      recallMode === opt.id
+                        ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/40 dark:bg-[#18181D] dark:text-zinc-100 dark:ring-[#FF2E63]/70'
+                        : 'bg-white/60 text-[#0F3D40]/75 hover:bg-white dark:bg-[#111115] dark:text-zinc-400 dark:hover:bg-[#18181D] dark:hover:text-zinc-200'
+                    }`}
+                  >
+                    {recallMode === opt.id && <span className="h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />}
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <form onSubmit={runRecall} className="space-y-3">
@@ -957,10 +1017,21 @@ export function RecallPage({ user }: RecallPageProps) {
         <section className="space-y-4">
           <div className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-5 sm:p-6 shadow-2xs dark:shadow-none space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#FF2E63]">
-                <Sparkles className="h-3.5 w-3.5" />
-                Synthesized Answer
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#FF2E63]">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Synthesized Answer
+                </span>
+                {result.route && (
+                  <span className="rounded-full border border-[#A6E3E9] bg-[#E3FDFD] px-2.5 py-0.5 text-[10px] font-mono font-bold uppercase text-[#0F3D40] dark:border-zinc-700 dark:bg-[#141418] dark:text-zinc-300">
+                    {result.route === 'analytics'
+                      ? 'SQL Analytics'
+                      : result.route === 'deep'
+                        ? 'Deep Map-Reduce'
+                        : 'Reranked Top-6'}
+                  </span>
+                )}
+              </div>
               {result.time_filter && (
                 <span className="rounded-full bg-[#FF2E63]/10 border border-[#FF2E63]/30 px-2.5 py-0.5 text-[11px] font-bold text-[#FF2E63]">
                   Filter: {result.time_filter}
@@ -970,6 +1041,55 @@ export function RecallPage({ user }: RecallPageProps) {
             <p className="whitespace-pre-line text-[15px] font-medium text-[#0F3D40] dark:text-zinc-100 leading-relaxed">
               {result.message}
             </p>
+
+            {result.analytics && (
+              <div
+                data-testid="recall-analytics-summary"
+                className="mt-3 rounded-2xl border border-[#A6E3E9]/80 bg-[#E3FDFD]/60 dark:border-zinc-800 dark:bg-[#09090B] p-4 space-y-3"
+              >
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 text-xs">
+                  <div className="rounded-xl border border-[#A6E3E9] bg-white dark:border-zinc-800 dark:bg-[#111115] px-3.5 py-2.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#0F3D40]/60 dark:text-zinc-500">
+                      {result.analytics.metric_label}
+                    </div>
+                    <div className="mt-0.5 text-xl font-extrabold text-[#FF2E63] tabular-nums">
+                      {result.analytics.unique_items_count}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#A6E3E9] bg-white dark:border-zinc-800 dark:bg-[#111115] px-3.5 py-2.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#0F3D40]/60 dark:text-zinc-500">
+                      Matching notes
+                    </div>
+                    <div className="mt-0.5 text-xl font-extrabold text-[#0F3D40] dark:text-zinc-100 tabular-nums">
+                      {result.analytics.total_matching_notes}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#A6E3E9] bg-white dark:border-zinc-800 dark:bg-[#111115] px-3.5 py-2.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-[#0F3D40]/60 dark:text-zinc-500">
+                      Untitled / Excluded
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-[#0F3D40] dark:text-zinc-200 tabular-nums">
+                      {result.analytics.untitled_count} untitled · {result.analytics.excluded_watchlist_count} watchlist
+                    </div>
+                  </div>
+                </div>
+                {result.analytics.unique_items.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {result.analytics.unique_items.map((it) => (
+                      <span
+                        key={it.title}
+                        className="rounded-full border border-[#A6E3E9] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0F3D40] dark:border-zinc-700 dark:bg-[#18181D] dark:text-zinc-200"
+                      >
+                        {it.title}
+                        {it.note_count > 1 && (
+                          <span className="ml-1 text-[#FF2E63] tabular-nums">({it.note_count})</span>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {result.matches.map((m, idx) => renderMatchCard(m, idx))}

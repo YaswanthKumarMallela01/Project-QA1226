@@ -258,7 +258,7 @@ def enrich_note(
     current_stage = "Saving"
     active_provider = cfg.active_ai_provider
     active_chat_model = cfg.active_chat_model
-    active_embed_model = cfg.active_embed_model
+    active_embed_model, active_vector_mode = gem.resolved_embed_model()
 
     def elapsed_ms() -> int:
         return int((time.monotonic() - run_t0) * 1000)
@@ -327,7 +327,7 @@ def enrich_note(
         emit(
             "Embedding",
             "in_progress",
-            f"Chunked into {len(chunks)} segment(s); generating {cfg.gemini_embed_dim}d vector via {active_embed_model}...",
+            f"Chunked into {len(chunks)} segment(s); generating {cfg.gemini_embed_dim}d {active_vector_mode} vector via {active_embed_model}...",
             trace_line=f"[chunker] Split raw_text into {len(chunks)} chunk(s) in {int((time.monotonic() - chunk_t0) * 1000)}ms",
             chunks=len(chunks),
             embed_model=active_embed_model,
@@ -354,11 +354,12 @@ def enrich_note(
                 )
         db.commit()
         emb_ms = int((time.monotonic() - emb_t0) * 1000)
+        emb_mode_label = "lexical hash" if final_model_name.startswith("local-ngram-") else "neural dense"
         emit(
             "Embedding",
             "completed",
-            f"Embedded {len(chunks)} chunk(s) into {final_dim}d vector space ({final_model_name}) in {emb_ms}ms.",
-            trace_line=f"[vector] Computed & persisted {len(chunks)}x {final_dim}d L2 vector(s) ({final_model_name}) in {emb_ms}ms",
+            f"Embedded {len(chunks)} chunk(s) into {final_dim}d {emb_mode_label} space ({final_model_name}) in {emb_ms}ms.",
+            trace_line=f"[vector] Computed & persisted {len(chunks)}x {final_dim}d {emb_mode_label} L2 vector(s) ({final_model_name}) in {emb_ms}ms",
             embed_model=final_model_name,
             embed_dim=final_dim,
             chunks=len(chunks),
@@ -555,13 +556,21 @@ def run_enrichment_background(note_id: uuid.UUID, skip_extraction: bool = False)
         return
     factory = get_session_factory()
     db = factory()
+    completed_user_id: uuid.UUID | None = None
     try:
-        enrich_note(db, note_id, emit_progress=True, skip_extraction=skip_extraction)
+        note = enrich_note(db, note_id, emit_progress=True, skip_extraction=skip_extraction)
+        if note.enrichment_status == "completed":
+            completed_user_id = note.user_id
     except Exception as exc:
         log_event(logger, logging.ERROR, "Unexpected enrichment background error", note_id=nid, error=str(exc))
     finally:
         progress_bus.release_run(nid)
         db.close()
+
+    if completed_user_id is not None:
+        from app.services.persona import schedule_persona_update_background
+
+        schedule_persona_update_background(completed_user_id, trigger_note_id=note_id)
 
 
 def retry_pending_enrichments(limit: int = 10) -> int:

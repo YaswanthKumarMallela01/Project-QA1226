@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.db import check_db_health
 from app.logging_config import configure_logging, log_event
 from app.routers import auth, digest, health, map as map_router, notes, profile, recall
+from app.services.persona import persona_bus
 from app.services.scheduler import (
     shutdown_backup_if_stale,
     start_scheduler,
@@ -49,6 +50,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        persona_bus.wait_all(timeout=2.5)
         stop_scheduler()
         shutdown_backup_if_stale(cfg)
         log_event(logger, logging.INFO, "Project -QA1226 shutdown complete")

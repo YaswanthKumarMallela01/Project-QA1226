@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.config import Settings
 from app.main import create_app
-from app.models import DigestLog, Entity, Note, NoteEntity, User
+from app.models import DigestLog, Entity, Note, NoteEntity, PersonaRevision, User
 from app.services.backup import create_and_verify_backup
 from app.services.digest import run_digest_tick
 from app.services.enrichment import enrich_note, retry_pending_enrichments
@@ -20,6 +20,7 @@ from app.services.gemini_client import (
     GeminiProvider,
     GeminiUnavailableError,
     NoteExtractionSchema,
+    PersonaSynthesisSchema,
     RecallAnswerSchema,
     RecallCitationPlan,
     StarterDigestSchema,
@@ -38,6 +39,7 @@ from app.services.notes import (
     restore_trashed_note,
     soft_delete_note,
 )
+from app.services.persona import update_user_persona
 from app.services.retrieval import answer_recall_query, parse_time_filter
 from app.services.security import hash_password, sign_unsubscribe_token
 
@@ -45,6 +47,8 @@ from app.services.security import hash_password, sign_unsubscribe_token
 class FakeGeminiProvider(GeminiProvider):
     def __init__(self, *, fail: bool = False):
         self.fail = fail
+        self.last_recall_persona: str | None = None
+        self.last_persona_notes: list[dict] | None = None
 
     def _vec_for_text(self, text: str) -> list[float]:
         # Deterministic 768-dim normalized bag-of-trigrams vector for realistic local semantic matching
@@ -92,9 +96,12 @@ class FakeGeminiProvider(GeminiProvider):
         candidates: list[dict[str, str | None]],
         *,
         allow_general_knowledge: bool = False,
+        user_about_me: str | None = None,
+        user_name: str | None = None,
     ) -> RecallAnswerSchema:
         if self.fail:
             raise GeminiUnavailableError("Simulated Gemini outage")
+        self.last_recall_persona = user_about_me
         if not candidates:
             return RecallAnswerSchema(found_strong_match=False, answer_overview="No candidates.")
         first = candidates[0]
@@ -110,6 +117,29 @@ class FakeGeminiProvider(GeminiProvider):
                 )
             ],
             general_knowledge_addition="Optional context" if allow_general_knowledge else None,
+        )
+
+    def synthesize_persona(
+        self,
+        *,
+        owner_name: str,
+        existing_about_me: str,
+        notes: list[dict],
+        mode: str = "incremental",
+    ) -> PersonaSynthesisSchema:
+        if self.fail:
+            raise GeminiUnavailableError("Simulated Gemini outage")
+        self.last_persona_notes = notes
+        latest_snip = (notes[-1]["raw_text"] if notes else "").strip()[:90]
+        label = owner_name or "This writer"
+        if mode == "incremental" and existing_about_me.strip():
+            return PersonaSynthesisSchema(
+                about_me=f"{existing_about_me.strip()}\n\nEvolving reflection: {latest_snip}",
+                evolution_summary="Merged newly captured reflection into baseline About Me.",
+            )
+        return PersonaSynthesisSchema(
+            about_me=f"{label} is a reflective thinker building habits through saved notes.\n\nCore highlight: {latest_snip}",
+            evolution_summary=f"Synthesized initial portrait across {len(notes)} saved note(s).",
         )
 
     def generate_digest_insights(
@@ -755,3 +785,155 @@ def test_recall_stream_endpoint_emits_stages_and_persists_history(db_session):
             assert len(hist.json()["items"]) == 1
     finally:
         set_gemini_provider_override(None)
+
+
+def test_persona_synthesis_read_only_incremental_and_recall_grounding(db_session):
+    user = _create_user(db_session, email="persona@example.com")
+    user.name = "Yaswanth Kumar"
+    db_session.commit()
+
+    # 1. Seed a third-party quote + personal reflection
+    n_quote = create_note_raw(
+        db_session,
+        user,
+        "From James Clear's Atomic Habits: You fall to the level of your systems.",
+    )
+    n_personal = create_note_raw(
+        db_session,
+        user,
+        "I prefer slow character-driven sci-fi movies over loud action blockbusters.",
+    )
+    gem = FakeGeminiProvider(fail=False)
+    enrich_note(db_session, n_quote.id, provider=gem)
+    enrich_note(db_session, n_personal.id, provider=gem)
+
+    # Initial full synthesis
+    update_user_persona(db_session, user.id, rebuild_all=True, provider=gem, emit_progress=False)
+    db_session.refresh(user)
+    initial_bio = user.about_me
+    assert "Yaswanth Kumar" in initial_bio
+    assert user.about_me_status == "completed"
+    # Attribution check: third-party quote flagged is_owner_authored=False, personal note True
+    by_id = {n["id"]: n for n in (gem.last_persona_notes or [])}
+    assert by_id[str(n_quote.id)]["is_owner_authored"] is False
+    assert by_id[str(n_personal.id)]["is_owner_authored"] is True
+
+    # 2. Incremental update: old about_me + new note -> evolved about_me & revision snapshot saved
+    n_new = create_note_raw(
+        db_session,
+        user,
+        "Morning walks help me clear my head before coding.",
+    )
+    enrich_note(db_session, n_new.id, provider=gem)
+    update_user_persona(db_session, user.id, trigger_note_id=n_new.id, provider=gem, emit_progress=False)
+    db_session.refresh(user)
+    assert initial_bio in user.about_me
+    assert "Morning walks" in user.about_me
+
+    revs = db_session.execute(
+        select(PersonaRevision).where(PersonaRevision.user_id == user.id)
+    ).scalars().all()
+    assert len(revs) == 2
+
+    # 3. Failing AI preserves previous about_me untouched!
+    update_user_persona(
+        db_session,
+        user.id,
+        trigger_note_id=n_new.id,
+        provider=FakeGeminiProvider(fail=True),
+        emit_progress=False,
+    )
+    db_session.refresh(user)
+    assert user.about_me_status == "failed"
+    assert "Morning walks" in user.about_me
+
+    # 4. Recall injects synthesized about_me into grounding prompt
+    recall_res = answer_recall_query(
+        db_session,
+        user,
+        "What kind of movies do I like?",
+        provider=gem,
+    )
+    assert recall_res["status"] == "matched"
+    assert gem.last_recall_persona == user.about_me
+
+    # 5. API blocks manual PUT editing of about_me while still saving name/links
+    set_gemini_provider_override(gem)
+    app = create_app()
+    try:
+        with TestClient(app) as client:
+            r_login = client.post(
+                "/api/auth/login",
+                json={"email": "persona@example.com", "password": "StrongPass123!"},
+            )
+            assert r_login.status_code == 200
+            csrf = {"X-CSRF-Token": client.cookies["qa1226_csrf"]}
+
+            r_forbidden = client.put(
+                "/api/profile",
+                json={"name": "Yaswanth Kumar", "about_me": "Manual override attempt", "social_links": []},
+                headers=csrf,
+            )
+            assert r_forbidden.status_code == 403
+
+            r_ok = client.put(
+                "/api/profile",
+                json={"name": "Yaswanth Kumar Mallela", "social_links": []},
+                headers=csrf,
+            )
+            assert r_ok.status_code == 200
+            assert r_ok.json()["name"] == "Yaswanth Kumar Mallela"
+            assert "Morning walks" in r_ok.json()["about_me"]
+    finally:
+        set_gemini_provider_override(None)
+
+
+def test_ollama_nomic_embed_prefix_and_resolved_model(monkeypatch):
+    import httpx
+    from app.services.gemini_client import OllamaProvider, _OLLAMA_AUTO_EMBED_CACHE
+
+    _OLLAMA_AUTO_EMBED_CACHE.clear()
+    cfg = Settings(
+        ai_provider="ollama",
+        ollama_base_url="http://127.0.0.1:11434",
+        ollama_chat_model="gemma4:latest",
+        ollama_embed_model="",
+    )
+    provider = OllamaProvider(cfg)
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    captured_inputs: list[str] = []
+
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda *a, **kw: FakeResp(200, {"models": [{"name": "gemma4:latest"}, {"name": "nomic-embed-text:latest"}]}),
+    )
+
+    def fake_post(url, json=None, timeout=None):
+        captured_inputs.append(json["input"])
+        return FakeResp(200, {"embeddings": [[0.1] * 768]})
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+
+    name, mode = provider.resolved_embed_model()
+    assert name == "nomic-embed-text:latest"
+    assert mode == "neural"
+
+    _, m_doc, d_doc = provider.embed_text("Deep Work by Cal Newport", task_type="RETRIEVAL_DOCUMENT")
+    _, m_q, d_q = provider.embed_text("focus without distraction", task_type="RETRIEVAL_QUERY")
+    assert m_doc == "nomic-embed-text:latest" and d_doc == 768
+    assert m_q == "nomic-embed-text:latest" and d_q == 768
+    assert captured_inputs == [
+        "search_document: Deep Work by Cal Newport",
+        "search_query: focus without distraction",
+    ]
+

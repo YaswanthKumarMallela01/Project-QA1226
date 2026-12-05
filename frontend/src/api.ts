@@ -1,11 +1,14 @@
 import type {
   HabitStats,
+  HealthStatus,
   ManualCaptureDetails,
   MapResponse,
   Note,
   NoteFacets,
   NoteRevision,
+  PersonaStatusPayload,
   PipelineProgressEvent,
+  ProfilePayload,
   RecallHistoryItem,
   RecallResponse,
   SocialLink,
@@ -393,31 +396,36 @@ export const api = {
     });
   },
 
-  getProfile(): Promise<{
-    email: string;
-    name: string;
-    about_me: string;
-    social_links: SocialLink[];
-    timezone: string;
-  }> {
+  getProfile(): Promise<ProfilePayload> {
     return apiFetch('/api/profile');
   },
 
   updateProfile(payload: {
     name: string;
-    about_me: string;
     social_links: SocialLink[];
-  }): Promise<{
-    email: string;
-    name: string;
-    about_me: string;
-    social_links: SocialLink[];
-    timezone: string;
-  }> {
+  }): Promise<ProfilePayload> {
     return apiFetch('/api/profile', {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
+  },
+
+  getPersonaStatus(): Promise<PersonaStatusPayload> {
+    return apiFetch('/api/profile/persona/status');
+  },
+
+  rebuildPersona(): Promise<{ started: boolean; updating: boolean; message: string }> {
+    return apiFetch('/api/profile/persona/rebuild', {
+      method: 'POST',
+    });
+  },
+
+  personaStreamUrl(start = false): string {
+    return `/api/profile/persona/stream${start ? '?start=true' : ''}`;
+  },
+
+  getHealth(): Promise<HealthStatus> {
+    return apiFetch('/api/health');
   },
 
   getStats(): Promise<HabitStats> {

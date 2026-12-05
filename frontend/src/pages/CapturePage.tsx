@@ -288,6 +288,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         }
         loadFacets();
         onNoteSaved();
+        window.dispatchEvent(new Event('qa1226:persona-activity'));
       }
     },
     [loadFacets, onNoteSaved, upsertSessionNote],
@@ -447,7 +448,6 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       const profile = await api.getProfile();
       await api.updateProfile({
         name: cleaned,
-        about_me: profile.about_me || '',
         social_links: profile.social_links || [],
       });
       onUserUpdated?.(cleaned);

@@ -10,7 +10,8 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, func, select, text
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import cast, delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -297,19 +298,21 @@ def hybrid_retrieve_notes(
         scope_note_id=scope_note_id,
     )
 
-    # 1. Vector signal (scoped to matching embedding model + dimensionality)
+    # 1. Vector signal (scoped to matching embedding model + dimensionality; uses HNSW partial index when dim==768)
     vector_ranked: list[tuple[uuid.UUID, float]] = []
+    resolved_embed_name, resolved_vector_mode = gem.resolved_embed_model()
     emit(
         "Embedding query",
         "in_progress",
-        f"Encoding query into {cfg.gemini_embed_dim}d vector via {cfg.active_embed_model}...",
-        embed_model=cfg.active_embed_model,
+        f"Encoding query into {cfg.gemini_embed_dim}d {resolved_vector_mode} vector via {resolved_embed_name}...",
+        embed_model=resolved_embed_name,
     )
     emb_t0 = pytime.monotonic()
     try:
         check_and_consume_ai_call(db, user, calls=1, settings=cfg)
         q_vec, q_model, q_dim = gem.embed_text(query, task_type="RETRIEVAL_QUERY")
-        dist_expr = NoteChunk.embedding.cosine_distance(q_vec)
+        col_expr = cast(NoteChunk.embedding, Vector(768)) if q_dim == 768 else NoteChunk.embedding
+        dist_expr = col_expr.cosine_distance(q_vec)
         vec_rows = db.execute(
             select(NoteChunk.note_id, func.min(dist_expr).label("min_dist"))
             .join(Note, Note.id == NoteChunk.note_id)
@@ -328,11 +331,12 @@ def hybrid_retrieve_notes(
             sim = max(0.0, 1.0 - float(min_dist or 1.0))
             vector_ranked.append((nid, sim))
         emb_ms = int((pytime.monotonic() - emb_t0) * 1000)
+        mode_tag = "lexical hash" if q_model.startswith("local-ngram-") else "neural dense"
         emit(
             "Embedding query",
             "completed",
-            f"Encoded query into {q_dim}d vector ({q_model}) in {emb_ms}ms.",
-            trace_line=f"[vector] Query encoded -> {q_dim}d vector ({q_model}), vector_hits={len(vector_ranked)} in {emb_ms}ms",
+            f"Encoded query into {q_dim}d {mode_tag} vector ({q_model}) in {emb_ms}ms.",
+            trace_line=f"[vector] Query encoded -> {q_dim}d {mode_tag} ({q_model}), vector_hits={len(vector_ranked)} in {emb_ms}ms",
             embed_model=q_model,
         )
     except GeminiUnavailableError as exc:
@@ -698,6 +702,19 @@ def answer_recall_query(
 
     llm_plan: RecallAnswerSchema | None = None
     llm_error: str | None = None
+    has_persona = bool((user.about_me or "").strip())
+    emit(
+        "Synthesizing answer",
+        "in_progress",
+        f"Streaming synthesis from {cfg.active_chat_model} across {len(candidates_payload)} candidate(s)"
+        + (" + About Me portrait..." if has_persona else "..."),
+        trace_line=(
+            f"[persona] Loaded AI About Me character context ({len((user.about_me or '').strip())} chars)"
+            if has_persona
+            else "[persona] No About Me portrait synthesized yet (using retrieved candidates only)"
+        ),
+        phase="connect",
+    )
     emit(
         "Synthesizing answer",
         "in_progress",
@@ -769,6 +786,8 @@ def answer_recall_query(
             query,
             candidates_payload,
             allow_general_knowledge=allow_general_knowledge,
+            user_about_me=user.about_me,
+            user_name=user.name,
             on_event=on_model_event,
         )
         db.commit()

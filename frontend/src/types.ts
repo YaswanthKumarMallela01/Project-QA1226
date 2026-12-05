@@ -198,6 +198,49 @@ export interface PipelineTelemetry {
   phase: string;
 }
 
+export interface PersonaRevision {
+  id: string;
+  about_me_text: string;
+  source_note_id: string | null;
+  change_reason: string;
+  model_used: string | null;
+  created_at: string;
+  created_at_local?: string | null;
+}
+
+export interface ProfilePayload {
+  email: string;
+  name: string;
+  about_me: string;
+  about_me_status: 'idle' | 'processing' | 'completed' | 'failed';
+  about_me_updated_at?: string | null;
+  about_me_error?: string | null;
+  about_me_model?: string | null;
+  about_me_updating: boolean;
+  persona_revisions: PersonaRevision[];
+  social_links: SocialLink[];
+  timezone: string;
+}
+
+export interface PersonaStatusPayload {
+  updating: boolean;
+  status: 'idle' | 'processing' | 'completed' | 'failed';
+  about_me_updated_at?: string | null;
+  about_me_model?: string | null;
+  about_me_error?: string | null;
+  has_about_me: boolean;
+}
+
+export interface HealthStatus {
+  status: string;
+  database: string;
+  ai_provider: string;
+  chat_model: string;
+  embed_model: string;
+  vector_mode?: 'neural' | 'lexical_hash';
+  embed_hint?: string | null;
+}
+
 export interface PipelineProgressEvent {
   stage?: string;
   status?: StageStatus;
@@ -216,5 +259,11 @@ export interface PipelineProgressEvent {
   thinking_tail?: string;
   note?: Note;
   result?: RecallResponse;
+  about_me?: string;
+  about_me_status?: 'idle' | 'processing' | 'completed' | 'failed';
+  about_me_updated_at?: string | null;
+  about_me_error?: string | null;
+  about_me_model?: string | null;
+  revisions?: PersonaRevision[];
   error?: string;
 }

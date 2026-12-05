@@ -11,7 +11,7 @@ import {
   Sun,
   User as UserIcon,
 } from 'lucide-react';
-import type { HabitStats, UserInfo } from '../types';
+import type { HabitStats, HealthStatus, UserInfo } from '../types';
 import { api } from '../api';
 import { useTheme } from '../theme';
 
@@ -25,11 +25,61 @@ interface LayoutProps {
 export function Layout({ user, stats, onLogout, children }: LayoutProps) {
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [personaUpdating, setPersonaUpdating] = useState(false);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
   const { isDark, toggleTheme } = useTheme();
 
   useEffect(() => {
     document.title = 'Project -QA1226';
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getHealth()
+      .then((h) => {
+        if (active) setHealth(h);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let timerId: number | null = null;
+
+    const pollPersonaStatus = () => {
+      void api
+        .getPersonaStatus()
+        .then((res) => {
+          if (!active) return;
+          setPersonaUpdating(res.updating);
+          if (timerId) window.clearTimeout(timerId);
+          timerId = window.setTimeout(pollPersonaStatus, res.updating ? 1800 : 12000);
+        })
+        .catch(() => {
+          if (!active) return;
+          if (timerId) window.clearTimeout(timerId);
+          timerId = window.setTimeout(pollPersonaStatus, 12000);
+        });
+    };
+
+    const handleActivityEvent = () => {
+      setPersonaUpdating(true);
+      if (timerId) window.clearTimeout(timerId);
+      timerId = window.setTimeout(pollPersonaStatus, 250);
+    };
+
+    pollPersonaStatus();
+    window.addEventListener('qa1226:persona-activity', handleActivityEvent);
+    return () => {
+      active = false;
+      if (timerId) window.clearTimeout(timerId);
+      window.removeEventListener('qa1226:persona-activity', handleActivityEvent);
+    };
+  }, [user.id]);
 
   const navItems = [
     { to: '/', label: 'Capture', icon: Sparkles },
@@ -103,6 +153,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
             {navItems.map((item) => {
               const active = location.pathname === item.to;
               const Icon = item.icon;
+              const isUpdatingProfile = item.to === '/profile' && personaUpdating;
               return (
                 <Link
                   key={item.to}
@@ -115,7 +166,18 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
                 >
                   <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#FF2E63]' : 'text-[#0F3D40]/65 dark:text-zinc-400'}`} />
                   <span>{item.label}</span>
-                  {active && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />}
+                  {isUpdatingProfile ? (
+                    <span
+                      data-testid="profile-updating-dot"
+                      title="Gemma 4 is updating your About Me in the background"
+                      className="relative ml-0.5 flex h-2 w-2"
+                    >
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#FF2E63] opacity-80" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-[#FF2E63]" />
+                    </span>
+                  ) : (
+                    active && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />
+                  )}
                 </Link>
               );
             })}
@@ -157,6 +219,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
           {navItems.map((item) => {
             const active = location.pathname === item.to;
             const Icon = item.icon;
+            const isUpdatingProfile = item.to === '/profile' && personaUpdating;
             return (
               <Link
                 key={item.to}
@@ -169,6 +232,13 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
               >
                 <Icon className={`h-3.5 w-3.5 ${active ? 'text-[#FF2E63]' : 'text-[#0F3D40]/65 dark:text-zinc-400'}`} />
                 <span>{item.label}</span>
+                {isUpdatingProfile && (
+                  <span
+                    data-testid="profile-updating-dot-mobile"
+                    title="Gemma 4 is updating your About Me in the background"
+                    className="h-2 w-2 rounded-full bg-[#FF2E63] animate-pulse"
+                  />
+                )}
               </Link>
             );
           })}
@@ -188,7 +258,8 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
 
       <footer className="border-t border-[#A6E3E9]/80 bg-white/65 dark:border-zinc-800 dark:bg-black/95 py-4 text-center text-xs text-[#0F3D40]/75 dark:text-zinc-400 px-4">
         <p className="max-w-4xl mx-auto">
-          100% private local-first vault · AI runs locally via Ollama (Gemma 4) — zero external API calls. Signed in as{' '}
+          100% private local-first vault · AI runs locally via Ollama (
+          {health ? `${health.chat_model} · ${health.embed_model}` : 'gemma4:latest'}) — zero external API calls. Signed in as{' '}
           <span className="font-bold text-[#0F3D40] dark:text-zinc-100">{user.name || user.email}</span> ({user.timezone}).
           {' · '}
           <button

@@ -201,8 +201,19 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
 
             page.get_by_role("link", name="Profile").click()
             assert page.locator("#profile-email").get_attribute("readonly") is not None
+            about_card = page.get_by_test_id("profile-about-card")
+            about_card.wait_for(state="visible", timeout=5000)
+            assert about_card.get_attribute("aria-readonly") == "true"
+            assert page.locator("#profile-about textarea").count() == 0
+
+            # AI persona pipeline & console visible; rebuild from all notes produces read-only portrait
+            page.get_by_test_id("profile-pipeline").wait_for(state="visible", timeout=5000)
+            page.get_by_test_id("profile-console").wait_for(state="visible", timeout=5000)
+            rebuild_btn = page.get_by_role("button", name=re.compile(r"Rebuild from all notes|Generate from all notes"))
+            rebuild_btn.click()
+            page.get_by_test_id("profile-pipeline").get_by_text("100%", exact=True).wait_for(state="visible", timeout=10000)
+
             page.locator("#profile-name").fill("E2E Owner")
-            page.locator("#profile-about").fill("Building calm personal knowledge habits.")
             page.get_by_role("button", name="Save").click()
             page.get_by_text("Profile saved.").wait_for(state="visible", timeout=5000)
 

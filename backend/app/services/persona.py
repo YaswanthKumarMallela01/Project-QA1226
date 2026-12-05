@@ -1,0 +1,550 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+import time
+import uuid
+from collections import defaultdict
+from datetime import datetime, timezone
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.db import get_session_factory
+from app.logging_config import log_event
+from app.models import Note, PersonaRevision, User
+from app.services.enrichment import DailyAiCapExceeded, check_and_consume_ai_call
+from app.services.gemini_client import GeminiProvider, GeminiUnavailableError, get_gemini_provider
+
+logger = logging.getLogger("qa1226.persona")
+
+PERSONA_STAGES = (
+    "Loading baseline",
+    "Analyzing memory",
+    "Synthesizing persona",
+    "Saving portrait",
+)
+
+
+class PersonaProgressBus:
+    """In-process pub/sub + coalescing guard for live About Me persona synthesis per user."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._history: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        self._queues: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any] | None]]]] = (
+            defaultdict(list)
+        )
+        self._active_users: set[str] = set()
+        self._pending_dirty: dict[str, uuid.UUID | None] = {}
+        self._threads: dict[str, threading.Thread] = {}
+
+    def try_claim_or_queue(self, uid: str, note_id: uuid.UUID | None) -> bool:
+        with self._lock:
+            if uid in self._active_users:
+                # Coalesce multiple rapid captures into one follow-up synthesis pass
+                self._pending_dirty[uid] = note_id
+                return False
+            self._active_users.add(uid)
+            self._pending_dirty.pop(uid, None)
+            self._history[uid] = []
+            return True
+
+    def pop_pending_dirty(self, uid: str) -> tuple[bool, uuid.UUID | None]:
+        with self._lock:
+            if uid in self._pending_dirty:
+                nid = self._pending_dirty.pop(uid)
+                self._history[uid] = []
+                return True, nid
+            self._active_users.discard(uid)
+            return False, None
+
+    def register_thread(self, uid: str, thread: threading.Thread) -> None:
+        with self._lock:
+            self._threads[uid] = thread
+
+    def unregister_thread(self, uid: str, thread: threading.Thread) -> None:
+        with self._lock:
+            if self._threads.get(uid) is thread:
+                self._threads.pop(uid, None)
+
+    def wait_all(self, timeout: float = 3.0) -> None:
+        deadline = time.monotonic() + timeout
+        while True:
+            with self._lock:
+                active_threads = [t for t in self._threads.values() if t.is_alive()]
+            if not active_threads:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            for t in active_threads:
+                t.join(timeout=max(0.05, min(0.5, remaining)))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+
+    def is_running(self, uid: str) -> bool:
+        with self._lock:
+            return uid in self._active_users
+
+    def publish(self, uid: str, event: dict[str, Any]) -> None:
+        with self._lock:
+            hist = self._history[uid]
+            if (
+                event.get("ephemeral_delta")
+                and hist
+                and hist[-1].get("ephemeral_delta")
+                and hist[-1].get("stage") == event.get("stage")
+            ):
+                hist[-1] = event
+            else:
+                hist.append(event)
+            if len(hist) > 120:
+                del hist[:-120]
+            subscribers = list(self._queues.get(uid, []))
+        for loop, q in subscribers:
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, event)
+            except RuntimeError:
+                pass
+
+    def finish(self, uid: str) -> None:
+        with self._lock:
+            subscribers = list(self._queues.get(uid, []))
+        for loop, q in subscribers:
+            try:
+                loop.call_soon_threadsafe(q.put_nowait, None)
+            except RuntimeError:
+                pass
+
+    def subscribe(self, uid: str) -> tuple[list[dict[str, Any]], asyncio.Queue[dict[str, Any] | None]]:
+        q: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            self._queues[uid].append((loop, q))
+            hist = list(self._history.get(uid, []))
+        return hist, q
+
+    def unsubscribe(self, uid: str, q: asyncio.Queue[dict[str, Any] | None]) -> None:
+        with self._lock:
+            if uid in self._queues:
+                self._queues[uid] = [(lp, item) for lp, item in self._queues[uid] if item is not q]
+                if not self._queues[uid]:
+                    self._queues.pop(uid, None)
+
+
+persona_bus = PersonaProgressBus()
+
+
+def _format_local_dt(dt: datetime | None, tz_name: str) -> str | None:
+    if dt is None:
+        return None
+    try:
+        tz = ZoneInfo(tz_name or "UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+    return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z")
+
+
+def list_persona_revisions(db: Session, user_id: uuid.UUID, tz_name: str, limit: int = 12) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(PersonaRevision)
+        .where(PersonaRevision.user_id == user_id)
+        .order_by(PersonaRevision.created_at.desc())
+        .limit(limit)
+    ).scalars().all()
+    return [
+        {
+            "id": str(r.id),
+            "about_me_text": r.about_me_text,
+            "source_note_id": str(r.source_note_id) if r.source_note_id else None,
+            "change_reason": r.change_reason,
+            "model_used": r.model_used,
+            "created_at": r.created_at.isoformat(),
+            "created_at_local": _format_local_dt(r.created_at, tz_name),
+        }
+        for r in rows
+    ]
+
+
+def _serialize_note_for_persona(note: Note, owner_name: str, tz_name: str) -> dict[str, Any]:
+    owner_norm = " ".join((owner_name or "").strip().lower().split())
+    author_norm = " ".join((note.author_or_speaker or "").strip().lower().split())
+    is_owner_note = bool(
+        not author_norm or (owner_norm and (author_norm == owner_norm or owner_norm in author_norm))
+    )
+    return {
+        "id": str(note.id),
+        "title": note.title or "",
+        "raw_text": note.raw_text,
+        "note_type": note.note_type or "thought",
+        "author_or_speaker": note.author_or_speaker or owner_name or "Self",
+        "source_title": note.source_title or "",
+        "is_owner_authored": is_owner_note,
+        "saved_at": _format_local_dt(note.created_at, tz_name) or note.created_at.isoformat(),
+    }
+
+
+def update_user_persona(
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    trigger_note_id: uuid.UUID | None = None,
+    rebuild_all: bool = False,
+    provider: GeminiProvider | None = None,
+    settings: Settings | None = None,
+    emit_progress: bool = True,
+) -> User:
+    cfg = settings or get_settings()
+    gem = provider or get_gemini_provider(cfg)
+    uid = str(user_id)
+    active_provider = cfg.active_ai_provider
+    active_model = cfg.active_chat_model
+    run_t0 = time.monotonic()
+
+    def elapsed_ms() -> int:
+        return int((time.monotonic() - run_t0) * 1000)
+
+    def emit(
+        stage: str,
+        status: str,
+        detail: str | None = None,
+        *,
+        trace_line: str | None = None,
+        ephemeral_delta: bool = False,
+        **extra: Any,
+    ) -> None:
+        if not emit_progress:
+            return
+        payload: dict[str, Any] = {
+            "stage": stage,
+            "status": status,
+            "provider": active_provider,
+            "model": active_model,
+            "elapsed_ms": elapsed_ms(),
+            **extra,
+        }
+        if detail:
+            payload["detail"] = detail
+        if trace_line:
+            payload["trace_line"] = trace_line
+        if ephemeral_delta:
+            payload["ephemeral_delta"] = True
+        persona_bus.publish(uid, payload)
+
+    user = db.execute(select(User).where(User.id == user_id)).scalar_one()
+    active_notes = list(
+        db.execute(
+            select(Note)
+            .where(Note.user_id == user.id, Note.deleted_at.is_(None))
+            .order_by(Note.created_at.desc())
+        ).scalars().all()
+    )
+
+    if not active_notes:
+        user.about_me_status = "idle"
+        user.about_me_error = None
+        db.commit()
+        emit(
+            "Loading baseline",
+            "completed",
+            "No saved notes yet — capture your first memory to craft About Me.",
+            trace_line="[persona] 0 active notes; skipping synthesis",
+        )
+        emit(
+            "Saving portrait",
+            "completed",
+            "Waiting for first captured note.",
+            about_me=user.about_me,
+            about_me_status="idle",
+            about_me_updated_at=user.about_me_updated_at.isoformat() if user.about_me_updated_at else None,
+            revisions=[],
+        )
+        return user
+
+    existing_bio = (user.about_me or "").strip()
+    mode = "initial" if (rebuild_all or not existing_bio) else "incremental"
+
+    emit(
+        "Loading baseline",
+        "in_progress",
+        "Reading current About Me baseline and active memories..."
+        if mode == "incremental"
+        else f"Preparing initial synthesis across {len(active_notes)} active note(s)...",
+        trace_line=f"[postgres] Loading user persona baseline (mode={mode}, existing_chars={len(existing_bio)}, notes={len(active_notes)})",
+        phase="loading",
+    )
+
+    selected_notes: list[Note] = []
+    target_trigger_note: Note | None = None
+    if mode == "initial":
+        # Chronological up to ~12k chars so local Gemma 4 captures full evolution without prompt overflow
+        char_budget = 12000
+        used_chars = 0
+        for n in reversed(active_notes[-30:]):
+            piece_len = len(n.raw_text) + 120
+            if selected_notes and used_chars + piece_len > char_budget:
+                break
+            selected_notes.append(n)
+            used_chars += piece_len
+        change_reason = "manual_rebuild" if rebuild_all else "initial_synthesis"
+    else:
+        if trigger_note_id is not None:
+            target_trigger_note = next((n for n in active_notes if n.id == trigger_note_id), None)
+        if target_trigger_note is None:
+            target_trigger_note = active_notes[0]
+        selected_notes = [target_trigger_note]
+        change_reason = "incremental_capture"
+
+    notes_payload = [_serialize_note_for_persona(n, user.name, user.timezone) for n in selected_notes]
+
+    user.about_me_status = "processing"
+    user.about_me_error = None
+    db.commit()
+
+    emit(
+        "Loading baseline",
+        "completed",
+        f"Baseline ready ({len(existing_bio)} chars) · {len(notes_payload)} note(s) queued.",
+        trace_line=f"[baseline] Loaded {len(notes_payload)} note(s) for {mode} character synthesis",
+    )
+    emit(
+        "Analyzing memory",
+        "completed",
+        f"Distinguished first-person owner reflections vs quoted authors ({sum(1 for n in notes_payload if n['is_owner_authored'])} personal / {len(notes_payload)} total).",
+        trace_line="[attribution] Separated self-authored thoughts from external quotes/sources",
+    )
+
+    current_stage = "Synthesizing persona"
+    emit(
+        current_stage,
+        "in_progress",
+        f"Streaming character synthesis via {active_model}...",
+        trace_line=f"[{active_provider}] POST /api/chat model={active_model} mode={mode} stream=true",
+        phase="connect",
+    )
+
+    last_phase_logged: str | None = None
+
+    def on_model_event(ev: dict[str, Any]) -> None:
+        nonlocal last_phase_logged
+        phase = str(ev.get("phase") or "generating")
+        tokens = int(ev.get("tokens") or 0)
+        tok_s = float(ev.get("tokens_per_sec") or 0.0)
+        inf_ms = int(ev.get("elapsed_ms") or 0)
+        stream_txt = str(ev.get("stream_text") or "")
+        think_tail = str(ev.get("thinking_tail") or "")
+
+        trace_msg: str | None = None
+        is_delta = True
+        if phase == "connect" and last_phase_logged != "connect":
+            last_phase_logged = "connect"
+            trace_msg = f"[{active_provider}] Streaming inference started on {active_model} (persona={mode})"
+            is_delta = False
+        elif phase == "thinking" and last_phase_logged != "thinking":
+            last_phase_logged = "thinking"
+            trace_msg = f"[{active_provider}] Reflecting on character themes & narrative..."
+            is_delta = False
+        elif phase == "generating" and last_phase_logged != "generating":
+            last_phase_logged = "generating"
+            trace_msg = f"[{active_provider}] Writing cinematic About Me JSON stream..."
+            is_delta = False
+        elif phase == "done":
+            last_phase_logged = "done"
+            trace_msg = (
+                f"[{active_provider}] done_reason={ev.get('done_reason', 'stop')} · "
+                f"prompt_tok={ev.get('prompt_eval_count', 0)} · eval_tok={tokens} · "
+                f"speed={tok_s:.1f} tok/s · eval={ev.get('eval_ms', inf_ms)}ms"
+            )
+            is_delta = False
+
+        detail_msg = (
+            f"{active_model} reasoning ({round(inf_ms / 1000, 1)}s · {tokens} tok)..."
+            if phase == "thinking"
+            else f"{active_model} crafting portrait ({tokens} tok · {tok_s:.1f} tok/s · {round(inf_ms / 1000, 1)}s)..."
+            if phase == "generating"
+            else f"Connecting to {active_provider} ({active_model})..."
+            if phase == "connect"
+            else f"Persona synthesis complete ({tokens} tokens · {tok_s:.1f} tok/s)."
+        )
+        emit(
+            current_stage,
+            "in_progress",
+            detail_msg,
+            trace_line=trace_msg,
+            ephemeral_delta=is_delta,
+            phase=phase,
+            tokens=tokens,
+            tokens_per_sec=tok_s,
+            inference_ms=inf_ms,
+            stream_text=stream_txt,
+            thinking_tail=think_tail,
+        )
+
+    try:
+        synth_t0 = time.monotonic()
+        check_and_consume_ai_call(db, user, calls=1, settings=cfg)
+        result = gem.synthesize_persona_stream(
+            owner_name=(user.name or "").strip(),
+            existing_about_me=existing_bio,
+            notes=notes_payload,
+            mode=mode,
+            on_event=on_model_event,
+        )
+        synth_ms = int((time.monotonic() - synth_t0) * 1000)
+
+        new_bio = (result.about_me or "").strip()
+        if not new_bio:
+            raise GeminiUnavailableError("Gemma 4 returned an empty About Me portrait.")
+
+        emit(
+            current_stage,
+            "completed",
+            result.evolution_summary or f"Cinematic portrait updated in {round(synth_ms / 1000, 1)}s.",
+            trace_line=f"[schema] Validated PersonaSynthesisSchema in {synth_ms}ms ({len(new_bio)} chars)",
+            stage_ms=synth_ms,
+        )
+
+        current_stage = "Saving portrait"
+        emit(
+            current_stage,
+            "in_progress",
+            "Archiving previous revision & committing updated About Me to PostgreSQL...",
+            trace_line="[postgres] INSERT persona_revisions + UPDATE users.about_me...",
+        )
+
+        now_dt = datetime.now(timezone.utc)
+        user.about_me = new_bio
+        user.about_me_updated_at = now_dt
+        user.about_me_status = "completed"
+        user.about_me_error = None
+        user.about_me_model = active_model
+        user.updated_at = now_dt
+
+        rev = PersonaRevision(
+            user_id=user.id,
+            about_me_text=new_bio,
+            source_note_id=target_trigger_note.id if target_trigger_note else None,
+            change_reason=change_reason,
+            model_used=active_model,
+        )
+        db.add(rev)
+        db.commit()
+        db.refresh(user)
+
+        revs = list_persona_revisions(db, user.id, user.timezone, limit=12)
+        total_ms = elapsed_ms()
+        emit(
+            current_stage,
+            "completed",
+            f"Portrait saved & immutable revision recorded ({round(total_ms / 1000, 1)}s total).",
+            trace_line=f"[done] Portrait updated in {round(total_ms / 1000, 2)}s (zero external API calls)",
+            about_me=user.about_me,
+            about_me_status=user.about_me_status,
+            about_me_updated_at=user.about_me_updated_at.isoformat() if user.about_me_updated_at else None,
+            about_me_model=user.about_me_model,
+            revisions=revs,
+        )
+        return user
+
+    except (GeminiUnavailableError, DailyAiCapExceeded) as exc:
+        db.rollback()
+        user = db.execute(select(User).where(User.id == user_id)).scalar_one()
+        user.about_me_status = "failed"
+        user.about_me_error = str(exc)[:300]
+        db.commit()
+        log_event(
+            logger,
+            logging.WARNING,
+            "Persona synthesis paused; previous about_me safely preserved",
+            user_id=uid,
+            error=str(exc)[:200],
+        )
+        emit(
+            current_stage,
+            "failed",
+            f"Persona update paused ({str(exc)[:140]}). Previous About Me preserved.",
+            trace_line=f"[warn] {current_stage} paused: {str(exc)[:140]}",
+        )
+        emit(
+            "Saving portrait",
+            "pending",
+            "Previous portrait preserved; you can rebuild anytime from Profile.",
+            about_me=user.about_me,
+            about_me_status="failed",
+            about_me_error=user.about_me_error,
+        )
+        return user
+    except Exception as exc:
+        db.rollback()
+        try:
+            user = db.execute(select(User).where(User.id == user_id)).scalar_one()
+            user.about_me_status = "failed"
+            user.about_me_error = str(exc)[:300]
+            db.commit()
+        except Exception:
+            pass
+        log_event(logger, logging.ERROR, "Unexpected persona update error", user_id=uid, error=str(exc))
+        emit(
+            current_stage,
+            "failed",
+            f"Persona update error: {str(exc)[:140]}",
+            trace_line=f"[error] {str(exc)[:140]}",
+            about_me_status="failed",
+        )
+        return user
+
+
+def _run_persona_worker(user_id: uuid.UUID, initial_note_id: uuid.UUID | None, rebuild_all: bool) -> None:
+    uid = str(user_id)
+    current_note_id = initial_note_id
+    first_pass = True
+    try:
+        while True:
+            factory = get_session_factory()
+            db = factory()
+            try:
+                update_user_persona(
+                    db,
+                    user_id,
+                    trigger_note_id=current_note_id,
+                    rebuild_all=rebuild_all and first_pass,
+                    emit_progress=True,
+                )
+            finally:
+                db.close()
+
+            first_pass = False
+            persona_bus.finish(uid)
+            has_more, next_note_id = persona_bus.pop_pending_dirty(uid)
+            if not has_more:
+                break
+            current_note_id = next_note_id
+    finally:
+        persona_bus.unregister_thread(uid, threading.current_thread())
+
+
+def schedule_persona_update_background(
+    user_id: uuid.UUID,
+    *,
+    trigger_note_id: uuid.UUID | None = None,
+    rebuild_all: bool = False,
+) -> bool:
+    uid = str(user_id)
+    claimed = persona_bus.try_claim_or_queue(uid, trigger_note_id)
+    if not claimed:
+        return False
+    th = threading.Thread(
+        target=_run_persona_worker,
+        args=(user_id, trigger_note_id, rebuild_all),
+        name=f"qa1226-persona-{uid[:8]}",
+        daemon=True,
+    )
+    persona_bus.register_thread(uid, th)
+    th.start()
+    return True

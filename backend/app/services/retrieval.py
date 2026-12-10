@@ -669,6 +669,7 @@ def answer_recall_query(
     settings: Settings | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     run_t0: float | None = None,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     cfg = settings or get_settings()
     gem = provider or get_gemini_provider(cfg)
@@ -704,7 +705,7 @@ def answer_recall_query(
 
     # Path B: SQL Counting, Enumeration & Entity Aggregation (uncapped across all matching notes)
     if route == "analytics":
-        time_win = parse_time_filter(query, user.timezone)
+        time_win = parse_time_filter(query, user.timezone, now_utc=now_utc)
         scope_desc = f"{scope_type}={scope_value}" if scope_type and scope_value else "all_memories"
         emit(
             "Parsing query",
@@ -932,6 +933,7 @@ def answer_recall_query(
         settings=cfg,
         on_progress=on_progress,
         run_t0=t0,
+        now_utc=now_utc,
     )
 
     embed_name, _ = gem.resolved_embed_model()

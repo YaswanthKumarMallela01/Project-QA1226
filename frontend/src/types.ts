@@ -263,10 +263,20 @@ export interface HealthStatus {
   status: string;
   database: string;
   ai_provider: string;
+  ai_reachable?: boolean;
+  ai_status?: 'online' | 'offline' | 'paused';
   chat_model: string;
   embed_model: string;
   vector_mode?: 'neural' | 'lexical_hash';
   embed_hint?: string | null;
+}
+
+export interface AIQueueStatus {
+  pending_count: number;
+  failed_count: number;
+  total_queued: number;
+  ai_reachable: boolean;
+  ai_status: 'online' | 'offline' | 'paused';
 }
 
 export interface PipelineProgressEvent {

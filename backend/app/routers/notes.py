@@ -15,6 +15,7 @@ from app.db import get_db
 from app.deps import get_current_user, require_csrf
 from app.models import Note, User
 from app.services.enrichment import note_to_dict, progress_bus, run_enrichment_background
+from app.services.gemini_client import get_gemini_provider
 from app.services.notes import (
     NoteServiceError,
     create_note_raw,
@@ -84,6 +85,65 @@ def get_note_facets(
     db: Session = Depends(get_db),
 ):
     return get_user_note_facets(db, user.id)
+
+
+@router.get("/ai-status")
+def get_user_ai_queue_status(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cfg = get_settings()
+    ai_ok, ai_status = get_gemini_provider(cfg).check_health()
+    pending_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(Note)
+            .where(Note.user_id == user.id, Note.deleted_at.is_(None), Note.enrichment_status == "pending")
+        ).scalar_one()
+    )
+    failed_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(Note)
+            .where(Note.user_id == user.id, Note.deleted_at.is_(None), Note.enrichment_status == "failed")
+        ).scalar_one()
+    )
+    return {
+        "pending_count": pending_count,
+        "failed_count": failed_count,
+        "total_queued": pending_count + failed_count,
+        "ai_reachable": ai_ok,
+        "ai_status": ai_status,
+    }
+
+
+@router.post("/retry-pending")
+def retry_all_pending_notes(
+    background_tasks: BackgroundTasks,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    queued_notes = list(
+        db.execute(
+            select(Note)
+            .where(
+                Note.user_id == user.id,
+                Note.deleted_at.is_(None),
+                Note.enrichment_status.in_(("pending", "failed")),
+            )
+            .order_by(Note.created_at.desc())
+            .limit(25)
+        ).scalars().all()
+    )
+    note_ids: list[str] = []
+    for n in queued_notes:
+        n.enrichment_status = "pending"
+        n.next_retry_at = None
+        note_ids.append(str(n.id))
+    db.commit()
+    for n in queued_notes:
+        background_tasks.add_task(run_enrichment_background, n.id, False)
+    return {"queued": len(note_ids), "note_ids": note_ids}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -207,6 +267,7 @@ def retry_enrichment_now(
 def list_notes(
     q: str | None = Query(default=None),
     author: str | None = Query(default=None),
+    enrichment_status: str | None = Query(default=None),
     trash: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -218,6 +279,13 @@ def list_notes(
         stmt = stmt.where(Note.deleted_at.is_not(None))
     else:
         stmt = stmt.where(Note.deleted_at.is_(None))
+
+    if enrichment_status and enrichment_status.strip():
+        es_norm = enrichment_status.strip().lower()
+        if es_norm in ("pending_queue", "queued"):
+            stmt = stmt.where(Note.enrichment_status.in_(("pending", "failed")))
+        elif es_norm in ("pending", "failed", "completed"):
+            stmt = stmt.where(Note.enrichment_status == es_norm)
 
     if author and author.strip():
         stmt = stmt.where(func.lower(func.coalesce(Note.author_or_speaker, "")) == author.strip().lower())
@@ -233,6 +301,17 @@ def list_notes(
             )
         )
 
+    pending_count = int(
+        db.execute(
+            select(func.count())
+            .select_from(Note)
+            .where(
+                Note.user_id == user.id,
+                Note.deleted_at.is_(None),
+                Note.enrichment_status.in_(("pending", "failed")),
+            )
+        ).scalar_one()
+    )
     total = int(
         db.execute(select(func.count()).select_from(stmt.subquery())).scalar_one()
     )
@@ -241,6 +320,7 @@ def list_notes(
     ).scalars().all()
     return {
         "total": total,
+        "pending_count": pending_count,
         "notes": [note_to_dict(n, user.timezone) for n in rows],
     }
 

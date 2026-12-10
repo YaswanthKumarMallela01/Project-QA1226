@@ -130,7 +130,7 @@ export function MemoryCard({ note, onEdit, onRetryEnrichment }: MemoryCardProps)
               className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#FF2E63] px-3.5 font-bold text-white hover:bg-[#e02454] transition shadow-2xs"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Retry AI extraction
+              Re-run Gemma 4
             </button>
           )}
           {onEdit && (

@@ -25,10 +25,16 @@ from app.services.gemini_client import (
 logger = logging.getLogger("qa1226.recall_analytics")
 
 _STOPWORDS = {
-    "how", "many", "much", "what", "which", "who", "when", "where", "why", "is", "are", "was", "were",
-    "have", "has", "had", "did", "do", "does", "the", "a", "an", "in", "on", "at", "of", "for",
-    "to", "from", "by", "with", "about", "my", "me", "i", "ive", "this", "last", "year", "month",
-    "week", "today", "yesterday", "all", "every", "total", "number", "count", "list", "show",
+    "how", "many", "much", "what", "which", "who", "whom", "whose", "when", "where", "why",
+    "is", "are", "was", "were", "am", "be", "been", "being",
+    "have", "has", "had", "did", "do", "does", "doing", "done",
+    "the", "a", "an", "and", "or", "but", "not", "nor", "so", "yet", "as", "if",
+    "in", "on", "at", "of", "for", "to", "from", "by", "with", "about", "into", "onto", "over", "under", "out", "up", "down", "off",
+    "than", "then", "that", "this", "these", "those", "there", "their", "theirs", "them", "they",
+    "she", "her", "hers", "he", "him", "his", "it", "its", "you", "your", "yours", "we", "our", "ours",
+    "my", "me", "i", "ive", "can", "could", "will", "would", "should", "may", "might", "must", "shall",
+    "just", "only", "very", "more", "most", "some", "any", "each", "both", "few", "still", "also", "even", "such", "other", "another",
+    "year", "month", "week", "today", "yesterday", "last", "all", "every", "total", "number", "count", "list", "show",
     "summarize", "across", "notes", "memories", "entries", "note", "memory", "wrote", "written", "write",
     "saved", "times", "often", "watched", "watch", "read", "listened", "listen", "seen", "opinion", "thoughts",
     "word", "words", "phrase", "phrases", "term", "terms", "keyword", "keywords",
@@ -149,7 +155,8 @@ def extract_literal_term_query(query: str) -> str | None:
         if not low or len(low) < 2:
             continue
         # Don't steal category queries like "how many movies..." unless quotes or "word ..." were used
-        if low in _STOPWORDS or (low in _MEDIA_SINGULAR_PLURAL and "word" not in q.lower() and "phrase" not in q.lower() and '"' not in q and "'" not in q):
+        has_quotes = '"' in q or "'" in q
+        if (low in _STOPWORDS and not has_quotes) or (low in _MEDIA_SINGULAR_PLURAL and "word" not in q.lower() and "phrase" not in q.lower() and not has_quotes):
             continue
         return candidate
     return None

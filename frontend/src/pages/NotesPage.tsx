@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, Download, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { BookOpen, Clock3, Download, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { MemoryCard } from '../components/MemoryCard';
 import { NoteEditorModal } from '../components/NoteEditorModal';
@@ -10,22 +11,39 @@ interface NotesPageProps {
 }
 
 export function NotesPage({ onNotesChanged }: NotesPageProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [notes, setNotes] = useState<Note[]>([]);
   const [search, setSearch] = useState('');
+  const [pendingCount, setPendingCount] = useState(0);
+  const [retryingAll, setRetryingAll] = useState(false);
+  const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [showTrash, setShowTrash] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState<boolean>(() => searchParams.get('filter') === 'pending');
   const [loading, setLoading] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmPermanentId, setConfirmPermanentId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (searchParams.get('filter') === 'pending') {
+      setShowTrash(false);
+      setPendingOnly(true);
+    }
+  }, [searchParams]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.listNotes({ q: search || undefined, trash: showTrash });
+      const res = await api.listNotes({
+        q: search || undefined,
+        enrichment_status: !showTrash && pendingOnly ? 'pending_queue' : undefined,
+        trash: showTrash,
+      });
       setNotes(res.notes);
+      setPendingCount(res.pending_count ?? 0);
     } finally {
       setLoading(false);
     }
-  }, [search, showTrash]);
+  }, [search, showTrash, pendingOnly]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 150);
@@ -36,12 +54,14 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
     await api.moveToTrash(id);
     await load();
     onNotesChanged();
+    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
   };
 
   const handleRestore = async (id: string) => {
     await api.restoreFromTrash(id);
     await load();
     onNotesChanged();
+    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
   };
 
   const handlePermanentDelete = async (id: string) => {
@@ -49,11 +69,27 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
     setConfirmPermanentId(null);
     await load();
     onNotesChanged();
+    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
   };
 
   const handleRetryEnrichment = async (note: Note) => {
     await api.retryEnrichment(note.id);
-    window.setTimeout(() => void load(), 800);
+    setRetryNotice('Queued Gemma 4 enrichment cleanly.');
+    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
+    window.setTimeout(() => void load(), 900);
+  };
+
+  const handleRetryAllPending = async () => {
+    setRetryingAll(true);
+    setRetryNotice(null);
+    try {
+      const res = await api.retryAllPending();
+      setRetryNotice(`Re-queued ${res.queued} pending note(s) for local Gemma 4 enrichment.`);
+      window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
+      window.setTimeout(() => void load(), 1200);
+    } finally {
+      setRetryingAll(false);
+    }
   };
 
   return (
@@ -62,17 +98,55 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60 dark:border-zinc-800">
           <div className="flex items-center gap-2.5">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-[#FF2E63]/12 text-[#FF2E63]">
-              {showTrash ? <Trash2 className="h-4 w-4" /> : <BookOpen className="h-4 w-4" />}
+              {showTrash ? (
+                <Trash2 className="h-4 w-4" />
+              ) : pendingOnly ? (
+                <Clock3 className="h-4 w-4" />
+              ) : (
+                <BookOpen className="h-4 w-4" />
+              )}
             </span>
             <h1 className="text-lg font-extrabold tracking-tight text-[#0F3D40] dark:text-zinc-100">
-              {showTrash ? 'Trash' : 'Your Notes Timeline'}
+              {showTrash ? 'Trash' : pendingOnly ? 'Pending AI Queue' : 'Your Notes Timeline'}
             </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowTrash((v) => !v)}
+              onClick={() => {
+                const next = !pendingOnly;
+                setShowTrash(false);
+                setPendingOnly(next);
+                setSearchParams(next ? { filter: 'pending' } : {});
+              }}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition ${
+                !showTrash && pendingOnly
+                  ? 'border-[#FF2E63]/50 bg-[#FF2E63]/10 text-[#FF2E63]'
+                  : 'border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#141418] text-[#0F3D40] dark:text-zinc-100 hover:border-[#FF2E63]/40'
+              }`}
+            >
+              <Clock3 className="h-3.5 w-3.5" />
+              <span>Pending AI{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
+            </button>
+            {!showTrash && pendingCount > 0 && (
+              <button
+                type="button"
+                disabled={retryingAll}
+                onClick={() => void handleRetryAllPending()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#FF2E63]/40 bg-[#FF2E63]/10 px-3.5 text-xs font-bold text-[#FF2E63] hover:bg-[#FF2E63] hover:text-white transition disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${retryingAll ? 'animate-spin' : ''}`} />
+                {retryingAll ? 'Queueing...' : `Re-run Gemma 4 (${pendingCount})`}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowTrash((v) => !v);
+                setPendingOnly(false);
+                setSearchParams({});
+              }}
               className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-4 text-xs font-bold transition ${
                 showTrash
                   ? 'border-[#FF2E63]/50 bg-[#FF2E63]/10 text-[#FF2E63]'
@@ -108,13 +182,20 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
             Items in Trash are kept for 30 days and are only purged automatically after a recent verified backup is confirmed.
           </p>
         )}
+        {retryNotice && !showTrash && (
+          <p className="mt-2.5 text-xs font-semibold text-[#FF2E63]">{retryNotice}</p>
+        )}
       </section>
 
       {loading ? (
         <p className="text-center text-sm py-8 font-medium">Loading notes...</p>
       ) : notes.length === 0 ? (
         <div className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-8 text-center text-sm font-medium">
-          {showTrash ? 'Trash is empty.' : 'No notes yet. Head to Capture to save your first memory.'}
+          {showTrash
+            ? 'Trash is empty.'
+            : pendingOnly
+              ? 'No pending notes — all memories are enriched with local AI.'
+              : 'No notes yet. Head to Capture to save your first memory.'}
         </div>
       ) : (
         <div className="space-y-5">

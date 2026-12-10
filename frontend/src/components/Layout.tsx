@@ -11,7 +11,7 @@ import {
   Sun,
   User as UserIcon,
 } from 'lucide-react';
-import type { HabitStats, HealthStatus, UserInfo } from '../types';
+import type { AIQueueStatus, HabitStats, HealthStatus, UserInfo } from '../types';
 import { api } from '../api';
 import { useTheme } from '../theme';
 
@@ -27,6 +27,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [personaUpdating, setPersonaUpdating] = useState(false);
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [aiQueue, setAiQueue] = useState<AIQueueStatus | null>(null);
   const { isDark, toggleTheme } = useTheme();
 
   useEffect(() => {
@@ -35,16 +36,35 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
 
   useEffect(() => {
     let active = true;
-    void api
-      .getHealth()
-      .then((h) => {
-        if (active) setHealth(h);
-      })
-      .catch(() => {});
+    let timerId: number | null = null;
+
+    const pollHealthAndQueue = () => {
+      void Promise.all([
+        api.getHealth().catch(() => null),
+        api.getAIQueueStatus().catch(() => null),
+      ]).then(([h, q]) => {
+        if (!active) return;
+        if (h) setHealth(h);
+        if (q) setAiQueue(q);
+        const fast = Boolean((q && q.total_queued > 0) || (h && h.ai_reachable === false));
+        if (timerId) window.clearTimeout(timerId);
+        timerId = window.setTimeout(pollHealthAndQueue, fast ? 6000 : 20000);
+      });
+    };
+
+    const handleNotesEvent = () => {
+      if (timerId) window.clearTimeout(timerId);
+      timerId = window.setTimeout(pollHealthAndQueue, 300);
+    };
+
+    pollHealthAndQueue();
+    window.addEventListener('qa1226:notes-activity', handleNotesEvent);
     return () => {
       active = false;
+      if (timerId) window.clearTimeout(timerId);
+      window.removeEventListener('qa1226:notes-activity', handleNotesEvent);
     };
-  }, []);
+  }, [user.id]);
 
   useEffect(() => {
     let active = true;
@@ -183,8 +203,44 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
             })}
           </nav>
 
-          {/* Right: Cumulative stats (xl+), theme toggle, Log out */}
+          {/* Right: Ollama status chip, Cumulative stats (xl+), theme toggle, Log out */}
           <div className="flex shrink-0 items-center gap-2">
+            {(health || aiQueue) && (
+              <Link
+                to={aiQueue && aiQueue.total_queued > 0 ? '/notes?filter=pending' : '/notes'}
+                data-testid="ollama-status-chip"
+                title={
+                  (aiQueue?.ai_reachable ?? health?.ai_reachable ?? true)
+                    ? `Local AI (${health?.chat_model || 'gemma4:latest'}) is online${aiQueue?.total_queued ? ` · ${aiQueue.total_queued} queued` : ''}`
+                    : 'Local Ollama daemon is paused or offline — saved notes stay safe and will retry automatically'
+                }
+                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-bold whitespace-nowrap transition ${
+                  !(aiQueue?.ai_reachable ?? health?.ai_reachable ?? true)
+                    ? 'border-amber-400/70 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200'
+                    : aiQueue && aiQueue.total_queued > 0
+                      ? 'border-[#FF2E63]/45 bg-[#FF2E63]/10 text-[#FF2E63]'
+                      : 'border-[#A6E3E9] bg-white/80 text-[#0F3D40] dark:border-zinc-800 dark:bg-[#0A0A0D] dark:text-zinc-200'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    !(aiQueue?.ai_reachable ?? health?.ai_reachable ?? true)
+                      ? 'bg-amber-500 animate-pulse'
+                      : aiQueue && aiQueue.total_queued > 0
+                        ? 'bg-[#FF2E63] animate-pulse'
+                        : 'bg-emerald-500'
+                  }`}
+                />
+                <span className="hidden sm:inline">
+                  {!(aiQueue?.ai_reachable ?? health?.ai_reachable ?? true) ? 'Ollama paused' : 'Ollama'}
+                </span>
+                {aiQueue && aiQueue.total_queued > 0 && (
+                  <span className="rounded-full bg-[#FF2E63] px-1.5 py-0.2 text-[10px] text-white tabular-nums">
+                    {aiQueue.total_queued}
+                  </span>
+                )}
+              </Link>
+            )}
             {stats && (
               <div className="hidden xl:flex items-center rounded-full border border-[#A6E3E9] bg-white/80 dark:border-zinc-800 dark:bg-[#0A0A0D] px-3.5 py-1.5 shadow-2xs">
                 {renderHabitItems(false)}
@@ -243,6 +299,26 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
             );
           })}
         </nav>
+
+        {/* Calm Ollama offline / pending enrichment notice bar */}
+        {((aiQueue && !aiQueue.ai_reachable) || (health && health.ai_reachable === false)) && (
+          <div
+            role="status"
+            data-testid="ollama-offline-banner"
+            className="flex flex-wrap items-center justify-center gap-2 border-t border-amber-300/60 bg-amber-50/90 dark:border-amber-500/30 dark:bg-amber-950/35 px-4 py-1.5 text-xs font-semibold text-amber-900 dark:text-amber-200"
+          >
+            <span>
+              Local Ollama appears offline — captured notes stay saved safely and will enrich when Ollama restarts
+              {aiQueue && aiQueue.total_queued > 0 ? ` (${aiQueue.total_queued} pending)` : ''}.
+            </span>
+            <Link
+              to="/notes?filter=pending"
+              className="rounded-lg bg-amber-900/10 dark:bg-amber-400/20 px-2.5 py-0.5 font-bold underline decoration-[#FF2E63]/60 hover:text-[#FF2E63]"
+            >
+              Open Pending AI Queue
+            </Link>
+          </div>
+        )}
 
         {/* Clean balanced habit summary bar below navbar on viewports < xl */}
         {stats && (

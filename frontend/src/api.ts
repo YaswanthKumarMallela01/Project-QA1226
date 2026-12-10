@@ -1,4 +1,5 @@
 import type {
+  AIQueueStatus,
   HabitStats,
   HealthStatus,
   ManualCaptureDetails,
@@ -193,10 +194,26 @@ export const api = {
     });
   },
 
-  listNotes(params?: { q?: string; author?: string; trash?: boolean }): Promise<{ total: number; notes: Note[] }> {
+  getAIQueueStatus(): Promise<AIQueueStatus> {
+    return apiFetch('/api/notes/ai-status');
+  },
+
+  retryAllPending(): Promise<{ queued: number; note_ids: string[] }> {
+    return apiFetch('/api/notes/retry-pending', {
+      method: 'POST',
+    });
+  },
+
+  listNotes(params?: {
+    q?: string;
+    author?: string;
+    enrichment_status?: string;
+    trash?: boolean;
+  }): Promise<{ total: number; pending_count?: number; notes: Note[] }> {
     const sp = new URLSearchParams();
     if (params?.q) sp.set('q', params.q);
     if (params?.author) sp.set('author', params.author);
+    if (params?.enrichment_status) sp.set('enrichment_status', params.enrichment_status);
     if (params?.trash) sp.set('trash', 'true');
     const qs = sp.toString();
     return apiFetch(`/api/notes${qs ? `?${qs}` : ''}`);

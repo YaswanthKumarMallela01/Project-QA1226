@@ -20,6 +20,7 @@ from app.services.backup import (
 )
 from app.services.digest import run_digest_tick
 from app.services.enrichment import retry_pending_enrichments
+from app.services.inbox import ingest_drive_inbox
 from app.services.notes import purge_expired_trash
 
 logger = logging.getLogger("qa1226.scheduler")
@@ -95,6 +96,13 @@ def _job_backup_if_dirty() -> None:
 
 
 def _job_retry_enrichments() -> None:
+    try:
+        inbox_res = ingest_drive_inbox(enrich_immediately=False)
+        if inbox_res.get("imported"):
+            log_event(logger, logging.INFO, "Imported Drive inbox notes", **inbox_res)
+    except Exception as exc:
+        log_event(logger, logging.ERROR, "Drive inbox scan failed", error=str(exc))
+
     try:
         count = retry_pending_enrichments(limit=10)
         if count:
@@ -172,6 +180,12 @@ def startup_catchup(settings: Settings | None = None) -> None:
         log_event(logger, logging.ERROR, "Startup catch-up backup failed", error=str(exc))
 
     maybe_alert_stale_backups(cfg)
+    try:
+        inbox_res = ingest_drive_inbox(settings=cfg, enrich_immediately=False)
+        if inbox_res.get("imported"):
+            log_event(logger, logging.INFO, "Startup ingested Drive inbox notes", **inbox_res)
+    except Exception as exc:
+        log_event(logger, logging.ERROR, "Startup Drive inbox scan failed", error=str(exc))
     _job_digest_tick()
 
 

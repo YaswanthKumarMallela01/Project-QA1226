@@ -264,8 +264,17 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             assert box.input_value() == ""
             page.unroute("**/api/notes")
 
-            # 7. Notes page -> Edit -> check registered author select -> Trash -> Restore
+            # 7. Notes page -> check Pending AI filter + Ollama status chip -> Edit -> Trash -> Restore
+            page.get_by_test_id("ollama-status-chip").wait_for(state="visible", timeout=5000)
             page.get_by_role("link", name="Notes").click()
+            page.get_by_role("button", name="Pending AI").click()
+            page.get_by_text("No pending notes — all memories are enriched with local AI.").wait_for(
+                state="visible", timeout=5000
+            )
+            page.get_by_role("button", name="Pending AI").click()
+            page.locator("article", has_text="You fall to the level of your systems.").wait_for(
+                state="visible", timeout=5000
+            )
             page.locator("article", has_text="You fall to the level of your systems.").get_by_role("button", name="Edit / Add details").click()
             dialog = page.get_by_role("dialog")
             dialog.wait_for(state="visible", timeout=5000)

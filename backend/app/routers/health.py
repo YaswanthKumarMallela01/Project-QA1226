@@ -18,12 +18,15 @@ def health_check():
     db_ok, db_err = check_db_health()
     newest = newest_verified_backup(cfg)
     gem = get_gemini_provider(cfg)
+    ai_ok, ai_status = gem.check_health()
     embed_model, vector_mode = gem.resolved_embed_model()
     payload = {
         "status": "ok" if db_ok else "degraded",
         "database": "ok" if db_ok else "error",
         "database_error": db_err if not db_ok and cfg.app_env != "production" else None,
         "ai_provider": cfg.active_ai_provider,
+        "ai_reachable": ai_ok,
+        "ai_status": ai_status,
         "chat_model": cfg.active_chat_model,
         "embed_model": embed_model,
         "vector_mode": vector_mode,

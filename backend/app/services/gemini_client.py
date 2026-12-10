@@ -476,6 +476,10 @@ def _digest_prompts(
 
 
 class GeminiProvider(ABC):
+    def check_health(self) -> tuple[bool, str]:
+        """Return `(ai_reachable, ai_status)` where ai_status is 'online', 'offline', or 'paused'."""
+        return True, "online"
+
     def resolved_embed_model(self) -> tuple[str, str]:
         """Return `(model_name, vector_mode)` where vector_mode is 'neural' or 'lexical_hash'."""
         return "custom-provider", "neural"
@@ -613,6 +617,10 @@ class GeminiProvider(ABC):
 
 
 class GoogleGenAIProvider(GeminiProvider):
+    def check_health(self) -> tuple[bool, str]:
+        ok = bool(self.settings.gemini_api_key.strip())
+        return ok, ("online" if ok else "offline")
+
     def resolved_embed_model(self) -> tuple[str, str]:
         return self.settings.gemini_embed_model, "neural"
 
@@ -1046,6 +1054,7 @@ _MAP_BATCH_JSON_SCHEMA: dict[str, Any] = {
 
 _OLLAMA_EMBED_CACHE_LOCK = threading.Lock()
 _OLLAMA_AUTO_EMBED_CACHE: dict[str, tuple[float, str | None]] = {}
+_OLLAMA_HEALTH_CACHE: dict[str, tuple[float, bool]] = {}
 _KNOWN_EMBED_PREFIXES = (
     "embeddinggemma",
     "nomic-embed",
@@ -1064,6 +1073,24 @@ class OllamaProvider(GeminiProvider):
         self.settings = settings
         self.base_url = settings.ollama_base_url.rstrip("/")
         self.chat_model = settings.ollama_chat_model.strip() or "gemma4:latest"
+
+    def check_health(self) -> tuple[bool, str]:
+        now = time.monotonic()
+        with _OLLAMA_EMBED_CACHE_LOCK:
+            cached = _OLLAMA_HEALTH_CACHE.get(self.base_url)
+            if cached and cached[0] > now:
+                return cached[1], ("online" if cached[1] else "offline")
+
+        reachable = False
+        try:
+            resp = httpx.get(f"{self.base_url}/api/tags", timeout=1.5)
+            reachable = resp.status_code == 200
+        except Exception:
+            reachable = False
+
+        with _OLLAMA_EMBED_CACHE_LOCK:
+            _OLLAMA_HEALTH_CACHE[self.base_url] = (now + 5.0, reachable)
+        return reachable, ("online" if reachable else "offline")
 
     def _detect_ollama_embed_model(self) -> str | None:
         explicit = self.settings.ollama_embed_model.strip()

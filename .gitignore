@@ -21,9 +21,18 @@ node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+showcase/node_modules/
+showcase/.vite/
 *.tsbuildinfo
 playwright-report/
 test-results/
+
+# Large local demo recordings (hosted via Google Drive embed)
+Video/
+video/
+*.mp4
+*.mov
+*.mkv
 
 # Backups, dumps, and database files
 backups/

@@ -2,6 +2,10 @@
 
 A 100% private, local-first personal **"shared brain"** built to capture thoughts, quotes, podcast/video notes, and ideas with zero data loss and zero cloud AI API calls—and recall them later from fuzzy fragments using your locally running **Gemma 4** model via **Ollama**.
 
+- **Interactive Showcase & Browser Sandbox (GitHub Pages):** [https://yaswanthkumarmallela01.github.io/Project-QA1226/](https://yaswanthkumarmallela01.github.io/Project-QA1226/)
+- **90-Second Local Gemma 4 Walkthrough Video (Google Drive HD):** [Watch Demo Video](https://drive.google.com/file/d/1hvhEcJrl6Gd1HMrfEYLuhGuuD-9vtgS_/view?usp=sharing)
+- **Author Links:** [LinkedIn](https://www.linkedin.com/in/yaswanthkumarmallela01/) · [GitHub](https://github.com/yaswanthkumarmallela01)
+
 > **IMPORTANT DATA-SAFETY WARNING — DOCKER VOLUMES**
 >
 > **NEVER run `docker volume prune` or `docker system prune --volumes`!**

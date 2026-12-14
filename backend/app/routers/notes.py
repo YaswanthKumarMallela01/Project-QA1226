@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.db import get_db
+from app.db import get_db, get_session_factory
 from app.deps import get_current_user, require_csrf
 from app.models import Note, User
 from app.services.enrichment import note_to_dict, progress_bus, run_enrichment_background
@@ -185,11 +185,13 @@ async def stream_note_progress(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AsyncIterable[ServerSentEvent]:
+    uid = user.id
+    tz_name = user.timezone or "UTC"
     try:
-        note = get_user_note(db, user.id, note_id, include_deleted=False)
+        note = get_user_note(db, uid, note_id, include_deleted=False)
         nid = str(note.id)
         note_status = note.enrichment_status
-        note_snapshot = note_to_dict(note, user.timezone)
+        note_snapshot = note_to_dict(note, tz_name)
     except NoteServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
     finally:
@@ -227,13 +229,54 @@ async def stream_note_progress(
         if sent_stored:
             return
 
+        idle_ticks = 0
         while True:
             if await request.is_disconnected():
                 break
             try:
-                ev = await asyncio.wait_for(queue.get(), timeout=15.0)
+                ev = await asyncio.wait_for(queue.get(), timeout=2.0)
+                idle_ticks = 0
             except asyncio.TimeoutError:
-                yield ServerSentEvent(comment="keepalive")
+                idle_ticks += 1
+                # DB-backed reconciliation: handles multi-worker / restarted stream handoffs cleanly
+                with get_session_factory()() as check_db:
+                    fresh = check_db.execute(
+                        select(Note).where(Note.id == note_id, Note.user_id == uid, Note.deleted_at.is_(None))
+                    ).scalar_one_or_none()
+                    if fresh is None:
+                        break
+                    if fresh.enrichment_status == "completed":
+                        yield ServerSentEvent(
+                            event="progress",
+                            data={
+                                "stage": "Stored",
+                                "status": "completed",
+                                "enrichment_status": "completed",
+                                "note_id": nid,
+                                "detail": "All embeddings, extracted details, and graph links stored.",
+                                "note": note_to_dict(fresh, tz_name),
+                            },
+                        )
+                        break
+                    if (
+                        fresh.enrichment_status == "failed"
+                        or (fresh.enrichment_status == "pending" and fresh.enrichment_error)
+                    ) and not progress_bus.is_running(nid):
+                        yield ServerSentEvent(
+                            event="progress",
+                            data={
+                                "stage": "Stored",
+                                "status": fresh.enrichment_status,
+                                "enrichment_status": fresh.enrichment_status,
+                                "note_id": nid,
+                                "detail": fresh.enrichment_error or "Enrichment queued for automatic retry.",
+                                "note": note_to_dict(fresh, tz_name),
+                            },
+                        )
+                        break
+                if idle_ticks >= 7:
+                    idle_ticks = 0
+                    yield ServerSentEvent(comment="keepalive")
                 continue
             if ev is None:
                 break

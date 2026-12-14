@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CalendarClock,
   Compass,
   Focus,
+  Layers,
   Maximize2,
   Minus,
+  Pause,
+  Play,
   Plus,
   RotateCcw,
   Search,
@@ -102,11 +106,19 @@ export function MapPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [viewMode, setViewMode] = useState<MapViewMode>('clustered');
+  const [includeTopicHubs, setIncludeTopicHubs] = useState(false);
   const [densityCap, setDensityCap] = useState<number>(32);
   const [nodeSearch, setNodeSearch] = useState('');
+  const [timelineDates, setTimelineDates] = useState<string[]>([]);
+  const [timelineIndex, setTimelineIndex] = useState<number | null>(null);
+  const [isPlayingGrowth, setIsPlayingGrowth] = useState(false);
 
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const suppressAutoFitRef = useRef(false);
+
+  const effectiveDateTo =
+    timelineIndex !== null && timelineDates[timelineIndex] ? timelineDates[timelineIndex] : dateTo;
 
   const loadMap = useCallback(async () => {
     setLoading(true);
@@ -116,20 +128,43 @@ export function MapPage() {
         source: sourceFilter || undefined,
         topic: topicFilter || undefined,
         date_from: dateFrom ? new Date(`${dateFrom}T00:00:00`).toISOString() : undefined,
-        date_to: dateTo ? new Date(`${dateTo}T23:59:59`).toISOString() : undefined,
+        date_to: effectiveDateTo ? new Date(`${effectiveDateTo}T23:59:59`).toISOString() : undefined,
         view: viewMode,
+        topic_hubs: includeTopicHubs || undefined,
         max_nodes: densityCap,
       });
       setData(res);
+      if (res.stats.timeline_dates && res.stats.timeline_dates.length > 0) {
+        setTimelineDates(res.stats.timeline_dates);
+      }
       setSelected((prev) => (prev ? res.nodes.find((n) => n.id === prev.id) || null : null));
     } finally {
       setLoading(false);
     }
-  }, [authorFilter, sourceFilter, topicFilter, dateFrom, dateTo, viewMode, densityCap]);
+  }, [authorFilter, sourceFilter, topicFilter, dateFrom, effectiveDateTo, viewMode, includeTopicHubs, densityCap]);
 
   useEffect(() => {
-    void loadMap();
-  }, [loadMap]);
+    const delayMs = timelineIndex !== null ? 90 : 0;
+    const t = window.setTimeout(() => {
+      void loadMap();
+    }, delayMs);
+    return () => window.clearTimeout(t);
+  }, [loadMap, timelineIndex]);
+
+  useEffect(() => {
+    if (!isPlayingGrowth || timelineDates.length <= 1) return;
+    const id = window.setInterval(() => {
+      setTimelineIndex((prev) => {
+        const current = prev === null ? 0 : prev;
+        if (current >= timelineDates.length - 1) {
+          setIsPlayingGrowth(false);
+          return null;
+        }
+        return current + 1;
+      });
+    }, 650);
+    return () => window.clearInterval(id);
+  }, [isPlayingGrowth, timelineDates.length]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -162,6 +197,10 @@ export function MapPage() {
   }, [data]);
 
   const fitViewSafely = useCallback(() => {
+    if (suppressAutoFitRef.current) {
+      suppressAutoFitRef.current = false;
+      return;
+    }
     const fg = fgRef.current;
     if (!fg) return;
     fg.zoomToFit(280, 88);
@@ -215,21 +254,49 @@ export function MapPage() {
   const searchNeedle = nodeSearch.trim().toLowerCase();
   const matchedNodes = useMemo(() => {
     if (!data || !searchNeedle) return [] as MapNode[];
-    return data.nodes.filter((n) => {
-      const blob = [n.label, ...(n.topics || []), n.author_or_speaker || '', n.source_title || '']
+    const scored: { node: MapNode; score: number }[] = [];
+    for (const n of data.nodes) {
+      const labelLow = n.label.toLowerCase();
+      const metaBlob = [
+        ...(n.topics || []),
+        n.author_or_speaker || '',
+        n.source_title || '',
+        n.scope_value || '',
+      ]
         .join(' ')
         .toLowerCase();
-      return blob.includes(searchNeedle);
-    });
+      const childBlob = [
+        ...(n.connected_notes || []).map((c) => `${c.title} ${c.author_or_speaker || ''} ${c.source_title || ''}`),
+        ...(n.items || []).map((it) => it.label),
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      let score = 0;
+      if (labelLow === searchNeedle) score = 5;
+      else if (labelLow.startsWith(searchNeedle)) score = 4;
+      else if (labelLow.includes(searchNeedle)) score = 3;
+      else if (metaBlob.includes(searchNeedle)) score = 2;
+      else if (childBlob.includes(searchNeedle)) score = 1;
+
+      if (score > 0) {
+        // Prefer hub nodes cleanly over cluster buckets on exact ties
+        const kindBonus = n.kind === 'author' || n.kind === 'topic' || n.kind === 'source' ? 0.2 : 0;
+        scored.push({ node: n, score: score + kindBonus });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.map((s) => s.node);
   }, [data, searchNeedle]);
   const matchedIdSet = useMemo(() => new Set(matchedNodes.map((m) => m.id)), [matchedNodes]);
 
   const jumpToNode = (node: MapNode) => {
+    suppressAutoFitRef.current = true;
     setSelected(node);
     const fg = fgRef.current;
     if (fg && typeof node.x === 'number' && typeof node.y === 'number') {
       fg.centerAt(node.x, node.y, 350);
-      fg.zoom(1.18, 350);
+      fg.zoom(1.25, 350);
     }
   };
 
@@ -403,7 +470,9 @@ export function MapPage() {
     navigate(`/recall?${sp.toString()}`);
   };
 
-  const hasFilters = Boolean(authorFilter || sourceFilter || topicFilter || dateFrom || dateTo || nodeSearch);
+  const hasFilters = Boolean(
+    authorFilter || sourceFilter || topicFilter || dateFrom || dateTo || nodeSearch || includeTopicHubs || timelineIndex !== null,
+  );
   const clearAllFilters = () => {
     setAuthorFilter('');
     setSourceFilter('');
@@ -411,6 +480,9 @@ export function MapPage() {
     setDateFrom('');
     setDateTo('');
     setNodeSearch('');
+    setIncludeTopicHubs(false);
+    setTimelineIndex(null);
+    setIsPlayingGrowth(false);
   };
 
   const filterClass =
@@ -482,6 +554,22 @@ export function MapPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 font-bold">
+            {viewMode !== 'topics' && (
+              <button
+                type="button"
+                aria-pressed={includeTopicHubs}
+                data-testid="toggle-topic-hubs"
+                onClick={() => setIncludeTopicHubs((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 transition ${
+                  includeTopicHubs
+                    ? 'border-[#0F766E]/50 bg-[#0F766E]/10 text-[#0F766E] dark:border-[#14B8A6]/50 dark:bg-[#14B8A6]/15 dark:text-[#5EEAD4]'
+                    : 'border-[#A6E3E9] bg-white/75 text-[#0F3D40]/75 hover:bg-white dark:border-zinc-800 dark:bg-[#111115] dark:text-zinc-300 dark:hover:bg-[#18181D]'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Topic Hubs</span>
+              </button>
+            )}
             <span className="text-[#0F3D40]/70 dark:text-zinc-400">Density:</span>
             {(
               [
@@ -582,11 +670,94 @@ export function MapPage() {
           <input
             aria-label="To date"
             type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
+            value={effectiveDateTo}
+            onChange={(e) => {
+              setTimelineIndex(null);
+              setIsPlayingGrowth(false);
+              setDateTo(e.target.value);
+            }}
             className={filterClass}
           />
         </div>
+
+        {timelineDates.length > 0 && (
+          <div
+            data-testid="map-timeline-scrubber"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#A6E3E9]/70 bg-white/80 dark:border-zinc-800 dark:bg-[#0A0A0D] px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex items-center gap-2 font-bold text-[#0F3D40] dark:text-zinc-100">
+              <CalendarClock className="h-4 w-4 text-[#FF2E63]" />
+              <span>Growth Timeline</span>
+              {timelineDates.length > 1 && (
+                <button
+                  type="button"
+                  data-testid="replay-growth-btn"
+                  onClick={() => {
+                    if (isPlayingGrowth) {
+                      setIsPlayingGrowth(false);
+                    } else {
+                      if (timelineIndex === null || timelineIndex >= timelineDates.length - 1) {
+                        setTimelineIndex(0);
+                      }
+                      setIsPlayingGrowth(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#FF2E63]/35 bg-[#FF2E63]/10 px-2.5 py-1 text-[11px] font-bold text-[#FF2E63] hover:bg-[#FF2E63] hover:text-white transition"
+                >
+                  {isPlayingGrowth ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                  {isPlayingGrowth ? 'Pause' : 'Replay'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-1 min-w-[200px] items-center gap-2.5">
+              <span className="shrink-0 text-[11px] font-mono text-[#0F3D40]/70 dark:text-zinc-400">
+                {timelineDates[0]}
+              </span>
+              <input
+                type="range"
+                aria-label="Chronological growth timeline"
+                min={0}
+                max={Math.max(0, timelineDates.length - 1)}
+                value={timelineIndex !== null ? Math.min(timelineIndex, timelineDates.length - 1) : timelineDates.length - 1}
+                disabled={timelineDates.length <= 1}
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  setIsPlayingGrowth(false);
+                  if (idx >= timelineDates.length - 1 && !dateTo) {
+                    setTimelineIndex(null);
+                  } else {
+                    setTimelineIndex(idx);
+                  }
+                }}
+                className="h-1.5 flex-1 cursor-pointer accent-[#FF2E63] disabled:opacity-50"
+              />
+              <span className="shrink-0 text-[11px] font-mono font-bold text-[#0F3D40] dark:text-zinc-200">
+                {timelineIndex !== null
+                  ? timelineDates[Math.min(timelineIndex, timelineDates.length - 1)]
+                  : timelineDates[timelineDates.length - 1]}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-semibold text-[#0F3D40]/75 dark:text-zinc-400 tabular-nums">
+              <span>
+                {data ? `${data.stats.filtered_notes} / ${data.stats.total_active_notes} memories` : ''}
+              </span>
+              {timelineIndex !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTimelineIndex(null);
+                    setIsPlayingGrowth(false);
+                  }}
+                  className="rounded-lg border border-[#A6E3E9] dark:border-zinc-700 px-2 py-0.5 text-[11px] font-bold hover:border-[#FF2E63]/50 hover:text-[#FF2E63]"
+                >
+                  Today
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {searchNeedle && matchedNodes.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -637,10 +808,16 @@ export function MapPage() {
           )}
 
           <div className="absolute right-3.5 top-3.5 z-10 inline-flex items-center gap-1 rounded-xl border border-[#A6E3E9] bg-white/95 dark:border-zinc-800 dark:bg-[#0D0D10]/95 p-1 shadow-xs backdrop-blur-xs">
+            {loading && data && (
+              <span className="px-2 text-[11px] font-bold text-[#FF2E63]">Syncing...</span>
+            )}
             <button
               type="button"
               aria-label="Zoom in"
-              onClick={() => fgRef.current?.zoom((fgRef.current.zoom() || 1) * 1.25, 250)}
+              onClick={() => {
+                suppressAutoFitRef.current = true;
+                fgRef.current?.zoom((fgRef.current.zoom() || 1) * 1.25, 250);
+              }}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold hover:bg-[#CBF1F5] dark:hover:bg-[#19191F] transition"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -648,14 +825,20 @@ export function MapPage() {
             <button
               type="button"
               aria-label="Zoom out"
-              onClick={() => fgRef.current?.zoom((fgRef.current.zoom() || 1) * 0.8, 250)}
+              onClick={() => {
+                suppressAutoFitRef.current = true;
+                fgRef.current?.zoom((fgRef.current.zoom() || 1) * 0.8, 250);
+              }}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold hover:bg-[#CBF1F5] dark:hover:bg-[#19191F] transition"
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
-              onClick={fitViewSafely}
+              onClick={() => {
+                suppressAutoFitRef.current = false;
+                fitViewSafely();
+              }}
               className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#CBF1F5] px-2.5 text-xs font-bold hover:bg-[#A6E3E9] dark:bg-[#19191F] dark:text-zinc-200 dark:hover:bg-[#24242C] transition"
             >
               <Maximize2 className="h-3 w-3" />
@@ -681,7 +864,7 @@ export function MapPage() {
             </span>
           </div>
 
-          {loading ? (
+          {loading && !data ? (
             <div className="flex h-[460px] items-center justify-center text-sm font-semibold">
               Loading Memory Map...
             </div>

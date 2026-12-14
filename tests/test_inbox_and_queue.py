@@ -173,3 +173,56 @@ def test_encrypted_drive_inbox_ingestion_dedup_timestamp_and_tamper(db_session, 
     assert (inbox_dir / ".processed" / "02_duplicate.qa1226.enc").exists()
     assert (inbox_dir / ".rejected" / "03_tampered.qa1226.enc").exists()
     assert (inbox_dir / ".rejected" / "03_tampered.qa1226.enc.error.txt").exists()
+
+
+def test_sse_stream_db_reconciliation_without_in_memory_bus(db_session):
+    import threading
+    import time
+    from app.db import get_session_factory
+    from app.services.enrichment import progress_bus
+
+    user = User(
+        email="sse_reconcile@example.com",
+        password_hash=hash_password("StrongPass123!"),
+        is_verified=True,
+        name="SSE Owner",
+        timezone="UTC",
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    # Simulate another worker owning enrichment: status is 'processing' in DB while local progress_bus has no job
+    note = create_note_raw(db_session, user, "Cross-worker note reconciliation test.")
+    note.enrichment_status = "processing"
+    db_session.commit()
+    nid = note.id
+    with progress_bus._lock:
+        progress_bus._history.pop(str(nid), None)
+        progress_bus._active_runs.discard(str(nid))
+
+    def complete_in_other_worker():
+        time.sleep(0.4)
+        with get_session_factory()() as other_db:
+            n = other_db.execute(select(Note).where(Note.id == nid)).scalar_one()
+            n.enrichment_status = "completed"
+            n.title = "Reconciled From DB"
+            other_db.commit()
+
+    app = create_app()
+    with TestClient(app) as client:
+        r_login = client.post(
+            "/api/auth/login",
+            json={"email": "sse_reconcile@example.com", "password": "StrongPass123!"},
+        )
+        assert r_login.status_code == 200
+
+        t = threading.Thread(target=complete_in_other_worker, daemon=True)
+        t.start()
+        with client.stream("GET", f"/api/notes/{nid}/stream") as resp:
+            assert resp.status_code == 200
+            body = "".join(resp.iter_text())
+        t.join(timeout=5)
+
+    assert '"stage": "Stored"' in body
+    assert '"enrichment_status": "completed"' in body
+    assert "Reconciled From DB" in body

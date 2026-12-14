@@ -69,6 +69,21 @@ def test_memory_map_capping_clustering_and_filters(db_session):
     assert any(n["kind"] == "topic" for n in topics_view["nodes"])
     assert any(n["kind"] == "cluster" and n.get("cluster_kind") == "topic" for n in topics_view["nodes"])
 
+    # Issue #6: Toggleable Topic Hubs alongside authors/sources + Chronological Growth Timeline metadata
+    hub_view = build_memory_map(db_session, user, view_mode="clustered", include_topics=True, max_nodes=40)
+    assert hub_view["stats"]["include_topics"] is True
+    assert any(n["kind"] == "topic" for n in hub_view["nodes"])
+    assert len(hub_view["stats"]["timeline_dates"]) >= 2
+    earliest_str = hub_view["stats"]["earliest_date"]
+    latest_str = hub_view["stats"]["latest_date"]
+    assert earliest_str and latest_str and earliest_str <= latest_str
+
+    # Scrubbing date_to to earliest date reduces filtered_notes while preserving full timeline_dates bounds
+    earliest_cutoff = datetime.fromisoformat(f"{earliest_str}T23:59:59+00:00")
+    scrubbed = build_memory_map(db_session, user, date_to=earliest_cutoff, include_topics=True, max_nodes=40)
+    assert scrubbed["stats"]["filtered_notes"] < scrubbed["stats"]["total_active_notes"]
+    assert scrubbed["stats"]["timeline_dates"] == hub_view["stats"]["timeline_dates"]
+
 
 def test_verify_data_integrity_and_pin_endpoint(db_session, recording_mailer):
     from scripts.verify_data import verify_data_integrity

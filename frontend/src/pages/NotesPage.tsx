@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { MemoryCard } from '../components/MemoryCard';
 import { NoteEditorModal } from '../components/NoteEditorModal';
+import { broadcastNoteSync, subscribeNoteSync } from '../sync';
 import type { Note } from '../types';
 
 interface NotesPageProps {
@@ -50,18 +51,47 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
     return () => window.clearTimeout(t);
   }, [load]);
 
+  const hasInFlightNotes = notes.some(
+    (n) => n.enrichment_status === 'pending' || n.enrichment_status === 'processing',
+  );
+
+  useEffect(() => {
+    if (showTrash || !hasInFlightNotes) return;
+    const id = window.setInterval(() => {
+      void load();
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [showTrash, hasInFlightNotes, load]);
+
+  useEffect(() => {
+    const unsub = subscribeNoteSync(() => {
+      void load();
+      onNotesChanged();
+    });
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void load();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load, onNotesChanged]);
+
   const handleMoveToTrash = async (id: string) => {
     await api.moveToTrash(id);
     await load();
     onNotesChanged();
-    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
+    broadcastNoteSync('note_updated', id);
   };
 
   const handleRestore = async (id: string) => {
     await api.restoreFromTrash(id);
     await load();
     onNotesChanged();
-    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
+    broadcastNoteSync('note_updated', id);
   };
 
   const handlePermanentDelete = async (id: string) => {
@@ -69,13 +99,13 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
     setConfirmPermanentId(null);
     await load();
     onNotesChanged();
-    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
+    broadcastNoteSync('note_updated', id);
   };
 
   const handleRetryEnrichment = async (note: Note) => {
     await api.retryEnrichment(note.id);
     setRetryNotice('Queued Gemma 4 enrichment cleanly.');
-    window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
+    broadcastNoteSync('note_queued', note.id);
     window.setTimeout(() => void load(), 900);
   };
 
@@ -85,7 +115,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
     try {
       const res = await api.retryAllPending();
       setRetryNotice(`Re-queued ${res.queued} pending note(s) for local Gemma 4 enrichment.`);
-      window.dispatchEvent(new CustomEvent('qa1226:notes-activity'));
+      broadcastNoteSync('note_queued');
       window.setTimeout(() => void load(), 1200);
     } finally {
       setRetryingAll(false);
@@ -267,6 +297,7 @@ export function NotesPage({ onNotesChanged }: NotesPageProps) {
           onUpdated={() => {
             void load();
             onNotesChanged();
+            broadcastNoteSync('note_updated', editingId);
           }}
         />
       )}

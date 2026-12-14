@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { AIQueueStatus, HabitStats, HealthStatus, UserInfo } from '../types';
 import { api } from '../api';
+import { subscribeNoteSync } from '../sync';
 import { useTheme } from '../theme';
 
 interface LayoutProps {
@@ -59,10 +60,21 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
 
     pollHealthAndQueue();
     window.addEventListener('qa1226:notes-activity', handleNotesEvent);
+    const unsubSync = subscribeNoteSync(() => {
+      handleNotesEvent();
+    });
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        handleNotesEvent();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
       if (timerId) window.clearTimeout(timerId);
       window.removeEventListener('qa1226:notes-activity', handleNotesEvent);
+      unsubSync();
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [user.id]);
 

@@ -195,6 +195,10 @@ export interface MapResponse {
     visible_nodes: number;
     collapsed_nodes: number;
     view_mode?: string;
+    include_topics?: boolean;
+    earliest_date?: string | null;
+    latest_date?: string | null;
+    timeline_dates?: string[];
   };
   facets: {
     authors: string[];

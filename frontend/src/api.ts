@@ -399,6 +399,7 @@ export const api = {
     date_from?: string;
     date_to?: string;
     view?: 'clustered' | 'topics' | 'network';
+    topic_hubs?: boolean;
     max_nodes?: number;
   }): Promise<MapResponse> {
     const sp = new URLSearchParams();
@@ -408,6 +409,7 @@ export const api = {
     if (params?.date_from) sp.set('date_from', params.date_from);
     if (params?.date_to) sp.set('date_to', params.date_to);
     if (params?.view) sp.set('view', params.view);
+    if (params?.topic_hubs) sp.set('topic_hubs', 'true');
     if (params?.max_nodes) sp.set('max_nodes', String(params.max_nodes));
     const qs = sp.toString();
     return apiFetch(`/api/map${qs ? `?${qs}` : ''}`);

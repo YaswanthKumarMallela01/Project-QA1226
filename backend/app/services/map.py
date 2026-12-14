@@ -22,6 +22,7 @@ def build_memory_map(
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     view_mode: str = "clustered",
+    include_topics: bool = False,
     max_nodes: int = 60,
 ) -> dict[str, Any]:
     """
@@ -30,7 +31,8 @@ def build_memory_map(
       - 'clustered' (default): Author/Source/Topic-aware overview that collapses large note overflow per topic.
       - 'topics': Topic Atlas organizing memories cleanly into Topic Hubs (ideal for 100s of self-authored notes).
       - 'network': Classic author/source/note graph.
-    Caps visible nodes around max_nodes and groups overflow into interactive topic/kind clusters.
+    Optionally adds Topic Hub nodes alongside authors/sources (`include_topics=True`) and returns
+    chronological `timeline_dates` metadata so the UI can replay Memory Map growth over time.
     """
     notes = list(
         db.execute(
@@ -45,11 +47,13 @@ def build_memory_map(
     except Exception:
         tz = ZoneInfo("UTC")
 
-    # Gather filter facets from all active notes
+    # Gather filter facets and chronological milestone dates from all active notes
     all_authors: set[str] = set()
     all_sources: set[str] = set()
     all_topics: set[str] = set()
+    timeline_date_set: set[str] = set()
     for n in notes:
+        timeline_date_set.add(n.created_at.astimezone(tz).strftime("%Y-%m-%d"))
         if n.author_or_speaker:
             all_authors.add(n.author_or_speaker.strip())
         if n.source_title:
@@ -57,6 +61,7 @@ def build_memory_map(
         for t in n.topics or []:
             if t and t.strip():
                 all_topics.add(t.strip())
+    timeline_dates = sorted(timeline_date_set)
 
     # Apply user filters
     filtered_notes: list[Note] = []
@@ -117,7 +122,8 @@ def build_memory_map(
             "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
         }
 
-        if mode == "topics":
+        show_topic_hubs = mode == "topics" or include_topics
+        if show_topic_hubs:
             for idx_t, t_disp in enumerate(note_topics[:2]):
                 t_norm = t_disp.lower()
                 tid = f"topic:{t_norm}"
@@ -184,9 +190,11 @@ def build_memory_map(
             add_edge(author_id, source_id, "author_source", "created")
         if source_id and primary_topic_id:
             add_edge(primary_topic_id, source_id, "topic_source", "covers")
+        elif author_id and primary_topic_id:
+            add_edge(primary_topic_id, author_id, "topic_author", "writes about")
 
         is_important = n.is_pinned or (n.importance is not None and n.importance >= 4)
-        include_note = is_important or (mode == "topics" and (has_scope_filter or len(filtered_notes) <= 12))
+        include_note = is_important or ((mode == "topics" or include_topics) and (has_scope_filter or len(filtered_notes) <= 12))
         if include_note:
             important_notes.append(n)
             note_node_id = f"note:{n.id}"
@@ -220,9 +228,11 @@ def build_memory_map(
                     add_edge(source_id, note_node_id, "source_note", "from source")
                 elif author_id:
                     add_edge(author_id, note_node_id, "author_note", "by author")
+                if include_topics and primary_topic_id:
+                    add_edge(primary_topic_id, note_node_id, "topic_note", "in topic")
 
-    # Shared topic edges between important notes (skipped in 'topics' mode where topic hubs connect them cleanly)
-    if mode != "topics":
+    # Shared topic edges between important notes (skipped when topic hubs already connect them cleanly)
+    if mode != "topics" and not include_topics:
         topic_index: dict[str, list[Note]] = defaultdict(list)
         for n in important_notes:
             for t in n.topics or []:
@@ -345,6 +355,10 @@ def build_memory_map(
             "visible_nodes": len(visible_nodes),
             "collapsed_nodes": collapsed_count,
             "view_mode": mode,
+            "include_topics": mode == "topics" or include_topics,
+            "earliest_date": timeline_dates[0] if timeline_dates else None,
+            "latest_date": timeline_dates[-1] if timeline_dates else None,
+            "timeline_dates": timeline_dates,
         },
         "facets": {
             "authors": sorted(all_authors),

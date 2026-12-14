@@ -200,7 +200,15 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page.get_by_role("heading", name="Memory Map").wait_for(state="visible", timeout=5000)
             for ctrl in ("Smart Overview", "Topics Atlas", "Full Network", "Clean · 24"):
                 page.get_by_role("button", name=ctrl).wait_for(state="visible", timeout=5000)
-            page.get_by_label("Search nodes on map").wait_for(state="visible", timeout=5000)
+            page.get_by_test_id("toggle-topic-hubs").click()
+            assert page.get_by_test_id("toggle-topic-hubs").get_attribute("aria-pressed") == "true"
+            page.get_by_test_id("map-timeline-scrubber").wait_for(state="visible", timeout=5000)
+            search_box = page.get_by_label("Search nodes on map")
+            search_box.wait_for(state="visible", timeout=5000)
+            search_box.fill("James Clear")
+            search_box.press("Enter")
+            page.get_by_role("heading", name="James Clear").wait_for(state="visible", timeout=5000)
+            search_box.fill("")
 
             page.get_by_role("link", name="Profile").click()
             assert page.locator("#profile-email").get_attribute("readonly") is not None

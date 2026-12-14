@@ -30,6 +30,7 @@ def get_memory_map(
     date_from: datetime | None = Query(default=None),
     date_to: datetime | None = Query(default=None),
     view: str = Query(default="clustered"),
+    topic_hubs: bool = Query(default=False),
     max_nodes: int = Query(default=32, ge=12, le=80),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -43,6 +44,7 @@ def get_memory_map(
         date_from=date_from,
         date_to=date_to,
         view_mode=view,
+        include_topics=topic_hubs,
         max_nodes=max_nodes,
     )
 

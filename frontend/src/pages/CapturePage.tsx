@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { ApiError, api } from '../api';
 import { MemoryCard } from '../components/MemoryCard';
+import { broadcastNoteSync, subscribeNoteSync } from '../sync';
 import { NoteEditorModal } from '../components/NoteEditorModal';
 import {
   DEFAULT_TELEMETRY,
@@ -289,6 +290,22 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         loadFacets();
         onNoteSaved();
         window.dispatchEvent(new Event('qa1226:persona-activity'));
+        broadcastNoteSync('note_enriched', note.id);
+      } else if (note.enrichment_status === 'failed' || (note.enrichment_status === 'pending' && note.enrichment_error)) {
+        setProcessing(false);
+        runStartMsRef.current = null;
+        if (pollTimerRef.current) {
+          window.clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        setStageStates((prev) => ({
+          ...prev,
+          Stored: {
+            status: 'pending',
+            detail: note.enrichment_error || 'Raw note safely stored; AI extraction queued for automatic retry.',
+          },
+        }));
+        broadcastNoteSync('note_queued', note.id);
       }
     },
     [loadFacets, onNoteSaved, upsertSessionNote],
@@ -311,18 +328,40 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         setSessionNotes(activeList);
         if (activeNoteId) {
           const active = activeList.find((x) => x.id === activeNoteId);
-          if (active && active.enrichment_status === 'completed') {
-            setStageStates(makeCompletedStages(active));
-            setProcessing(false);
+          if (active) {
+            finishWithNote(active);
           }
         }
       });
     }
 
+    const reconcileActive = () => {
+      if (!activeNoteId) return;
+      void api
+        .getNote(activeNoteId)
+        .then((res) => finishWithNote(res.note))
+        .catch(() => {});
+    };
+
+    const unsubSync = subscribeNoteSync((msg) => {
+      if (msg.kind === 'note_enriched' || msg.kind === 'note_updated' || msg.kind === 'note_queued') {
+        reconcileActive();
+        loadFacets();
+      }
+    });
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        reconcileActive();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
     return () => {
       if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
       if (pollTimerRef.current) window.clearInterval(pollTimerRef.current);
       if (esRef.current) esRef.current.close();
+      unsubSync();
+      document.removeEventListener('visibilitychange', onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -594,12 +633,15 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         });
         es.onerror = () => {
           es.close();
+          appendTrace(
+            runStartMsRef.current ? Date.now() - runStartMsRef.current : 0,
+            '[sse] Connection interrupted — reconciling state via /api/notes/{id}',
+            'warn',
+          );
           void api
             .getNote(initialNote.id)
             .then((res) => {
-              if (res.note.enrichment_status === 'completed') {
-                finishWithNote(res.note);
-              }
+              finishWithNote(res.note);
             })
             .catch(() => {});
         };
@@ -638,6 +680,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         setSaving(false);
         setRetryStatus(null);
         subscribeToProgress(res.note);
+        broadcastNoteSync('note_created', res.note.id);
         onNoteSaved();
       } catch {
         setSaving(false);

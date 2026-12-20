@@ -126,10 +126,12 @@ class FakeGeminiProvider(GeminiProvider):
         existing_about_me: str,
         notes: list[dict],
         mode: str = "incremental",
+        media_highlights: list[str] | None = None,
     ) -> PersonaSynthesisSchema:
         if self.fail:
             raise GeminiUnavailableError("Simulated Gemini outage")
         self.last_persona_notes = notes
+        self.last_media_highlights = list(media_highlights or [])
         latest_snip = (notes[-1]["raw_text"] if notes else "").strip()[:90]
         label = owner_name or "This writer"
         if mode == "incremental" and existing_about_me.strip():

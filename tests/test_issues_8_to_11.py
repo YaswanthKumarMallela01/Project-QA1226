@@ -14,7 +14,13 @@ from app.services.gemini_client import (
 )
 from app.services.map import build_memory_map
 from app.services.notes import create_note_raw, edit_note_details
-from app.services.persona import _ensure_owner_name_included, persona_bus, update_user_persona
+from app.services.persona import (
+    _ensure_owner_name_included,
+    _extract_media_highlights,
+    _pack_notes_for_full_synthesis,
+    persona_bus,
+    update_user_persona,
+)
 from app.services.retrieval import answer_recall_query
 from app.services.security import hash_password
 from tests.test_capture_recall_edit_digest import FakeGeminiProvider
@@ -101,6 +107,31 @@ def test_persona_manual_approve_skip_and_first_person_prompt(db_session):
     assert "VERY SIMPLE" in sys_prompt
     assert "Yaswanth" in sys_prompt
     assert "DO NOT start every sentence with 'I'" in sys_prompt
+    assert "220 to 360 words" in sys_prompt
+    assert "Read EVERY single supplied note" in sys_prompt
+
+    # Media highlights section appears explicitly when podcasts/movies/external notes exist
+    media_sys, media_user = _persona_prompts(
+        owner_name="Yaswanth",
+        existing_about_me="",
+        notes=[
+            {
+                "saved_at": "2026-12-16",
+                "note_type": "podcast-note",
+                "source_type": "podcast",
+                "author_or_speaker": "Raj Shamani",
+                "source_title": "Raj Shamani Podcast",
+                "is_owner_authored": False,
+                "title": "Psychology Insights",
+                "summary": "Podcast about psychology.",
+                "raw_text": "I really loved this podcast episode.",
+            }
+        ],
+        mode="initial",
+        media_highlights=['podcast: "Raj Shamani Podcast" — note "Psychology Insights" — by/with Raj Shamani'],
+    )
+    assert "MEDIA & LEARNING HABITS" in media_sys
+    assert "Raj Shamani Podcast" in media_user
 
     # Deterministic name safeguard: prepends if omitted, leaves intact if already present
     assert _ensure_owner_name_included("Lately my focus is calm coding.", "Yaswanth Kumar Mallela") == (
@@ -165,6 +196,27 @@ def test_persona_manual_approve_skip_and_first_person_prompt(db_session):
         included_ids = {item["id"] for item in (gem.last_persona_notes or [])}
         assert str(n_keep.id) in included_ids
         assert str(n_skip.id) not in included_ids
+
+        # Confirm packing never drops newer long notes (like a recent podcast) when total text > char budget
+        long_self = create_note_raw(db_session, user, "Old long journal entry. " * 250, manual_details={"title": "Old Long Thought"})
+        long_podcast = create_note_raw(
+            db_session,
+            user,
+            "Exciting podcast episode takeaways! " * 220,
+            manual_details={
+                "title": "Favorite Podcast Episode",
+                "author_or_speaker": "Raj Shamani",
+                "source_type": "podcast",
+                "note_type": "podcast-note",
+            },
+        )
+        all_desc = [long_podcast, long_self]
+        packed = _pack_notes_for_full_synthesis(all_desc, "Yaswanth", "UTC", total_char_budget=1800)
+        packed_ids = {p["id"] for p in packed}
+        assert str(long_self.id) in packed_ids
+        assert str(long_podcast.id) in packed_ids
+        highlights = _extract_media_highlights(all_desc, "Yaswanth")
+        assert any("Raj Shamani" in h for h in highlights)
     finally:
         set_gemini_provider_override(None)
 

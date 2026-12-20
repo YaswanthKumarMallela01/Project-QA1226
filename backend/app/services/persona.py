@@ -18,7 +18,7 @@ from app.db import get_session_factory
 from app.logging_config import log_event
 from app.models import Note, PersonaRevision, User
 from app.services.enrichment import DailyAiCapExceeded, check_and_consume_ai_call
-from app.services.gemini_client import GeminiProvider, GeminiUnavailableError, get_gemini_provider
+from app.services.gemini_client import GeminiProvider, GeminiUnavailableError, get_gemini_provider, is_http_url
 
 logger = logging.getLogger("qa1226.persona")
 
@@ -214,22 +214,133 @@ def _ensure_owner_name_included(text: str, owner_name: str) -> str:
     return f"My name is {clean_name}.\n\n{cleaned_bio}"
 
 
-def _serialize_note_for_persona(note: Note, owner_name: str, tz_name: str) -> dict[str, Any]:
+_MEDIA_NOTE_TYPES = {"podcast-note", "book-note", "movie-note", "video-note", "quote", "excerpt"}
+_MEDIA_SOURCE_TYPES = {"podcast", "movie", "series", "book", "video", "article", "conversation"}
+
+
+def _is_owner_authored(note: Note, owner_name: str) -> bool:
     owner_norm = " ".join((owner_name or "").strip().lower().split())
     author_norm = " ".join((note.author_or_speaker or "").strip().lower().split())
-    is_owner_note = bool(
+    return bool(
         not author_norm or (owner_norm and (author_norm == owner_norm or owner_norm in author_norm))
     )
+
+
+def _extract_media_highlights(notes: list[Note], owner_name: str, limit: int = 12) -> list[str]:
+    """Summarize distinct non-self podcasts, movies, books, videos, and speakers across all approved notes."""
+    highlights: list[str] = []
+    seen: set[str] = set()
+    # Favor higher-importance and newest notes first so the most exciting media surfaces cleanly
+    ordered = sorted(
+        notes,
+        key=lambda n: (int(n.importance or 3), n.created_at),
+        reverse=True,
+    )
+    for n in ordered:
+        owner_authored = _is_owner_authored(n, owner_name)
+        ntype = (n.note_type or "").strip().lower()
+        stype = (n.source_type or "").strip().lower()
+        is_media = (ntype in _MEDIA_NOTE_TYPES) or (stype in _MEDIA_SOURCE_TYPES) or (not owner_authored)
+        if not is_media:
+            continue
+        label_kind = stype or ntype.replace("-note", "") or "media"
+        raw_source = (n.source_title or "").strip()
+        human_source = raw_source if (raw_source and not is_http_url(raw_source)) else ""
+        human_title = (n.title or "").strip()
+        author = (n.author_or_speaker or "").strip()
+        primary = human_source or human_title or author
+        if not primary:
+            continue
+        dedupe_key = f"{label_kind}:{primary.lower()}:{author.lower()}"
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        parts = [f'{label_kind}: "{primary}"']
+        if human_source and human_title and human_title.lower() != human_source.lower():
+            parts.append(f'note "{human_title}"')
+        if author and not owner_authored:
+            parts.append(f"by/with {author}")
+        highlights.append(" — ".join(parts))
+        if len(highlights) >= limit:
+            break
+    return highlights
+
+
+def _serialize_note_for_persona(
+    note: Note,
+    owner_name: str,
+    tz_name: str,
+    *,
+    max_raw_chars: int | None = None,
+) -> dict[str, Any]:
+    is_owner_note = _is_owner_authored(note, owner_name)
+    raw_text = (note.raw_text or "").strip()
+    if max_raw_chars is not None and len(raw_text) > max_raw_chars:
+        head_len = max(160, int(max_raw_chars * 0.65))
+        tail_len = max(80, max_raw_chars - head_len - 18)
+        raw_text = f"{raw_text[:head_len].rstrip()}\n...[excerpt]...\n{raw_text[-tail_len:].lstrip()}"
+    raw_source = (note.source_title or "").strip()
+    human_source = raw_source if (raw_source and not is_http_url(raw_source)) else ""
     return {
         "id": str(note.id),
-        "title": note.title or "",
-        "raw_text": note.raw_text,
+        "title": (note.title or "").strip(),
+        "summary": (note.summary or "").strip(),
+        "raw_text": raw_text,
         "note_type": note.note_type or "thought",
+        "source_type": (note.source_type or "").strip(),
         "author_or_speaker": note.author_or_speaker or owner_name or "Self",
-        "source_title": note.source_title or "",
+        "source_title": human_source,
         "is_owner_authored": is_owner_note,
         "saved_at": _format_local_dt(note.created_at, tz_name) or note.created_at.isoformat(),
     }
+
+
+def _pack_notes_for_full_synthesis(
+    active_notes_desc: list[Note],
+    owner_name: str,
+    tz_name: str,
+    *,
+    total_char_budget: int = 16000,
+    max_notes: int = 60,
+) -> list[dict[str, Any]]:
+    """
+    Pack ALL approved notes chronologically (newest prioritized if > max_notes) into `total_char_budget`
+    so long notes never silently push newer notes or podcasts out of the prompt.
+    """
+    subset = list(reversed(active_notes_desc[:max_notes]))
+    if not subset:
+        return []
+    raw_total = sum(len((n.raw_text or "").strip()) for n in subset)
+    if raw_total <= total_char_budget:
+        return [_serialize_note_for_persona(n, owner_name, tz_name) for n in subset]
+
+    # Allocate a fair share to every note so zero notes are dropped
+    per_note_cap = max(240, total_char_budget // len(subset))
+    # Give extra room to shorter notes' unused budget by doing one redistribution pass
+    budgets = {n.id: min(len((n.raw_text or "").strip()), per_note_cap) for n in subset}
+    leftover = total_char_budget - sum(budgets.values())
+    over_notes = [n for n in subset if len((n.raw_text or "").strip()) > budgets[n.id]]
+    while leftover > 0 and over_notes:
+        share = max(1, leftover // len(over_notes))
+        next_over: list[Note] = []
+        used_now = 0
+        for n in over_notes:
+            need = len((n.raw_text or "").strip()) - budgets[n.id]
+            give = min(need, share, leftover - used_now)
+            if give > 0:
+                budgets[n.id] += give
+                used_now += give
+            if budgets[n.id] < len((n.raw_text or "").strip()):
+                next_over.append(n)
+        if used_now == 0:
+            break
+        leftover -= used_now
+        over_notes = next_over
+
+    return [
+        _serialize_note_for_persona(n, owner_name, tz_name, max_raw_chars=budgets[n.id])
+        for n in subset
+    ]
 
 
 def update_user_persona(
@@ -326,28 +437,24 @@ def update_user_persona(
         phase="loading",
     )
 
-    selected_notes: list[Note] = []
     target_trigger_note: Note | None = None
+    media_highlights = _extract_media_highlights(active_notes, user.name or "")
     if mode == "initial":
-        # Chronological up to ~12k chars so local Gemma 4 captures full evolution without prompt overflow
-        char_budget = 12000
-        used_chars = 0
-        for n in reversed(active_notes[-30:]):
-            piece_len = len(n.raw_text) + 120
-            if selected_notes and used_chars + piece_len > char_budget:
-                break
-            selected_notes.append(n)
-            used_chars += piece_len
+        notes_payload = _pack_notes_for_full_synthesis(
+            active_notes,
+            user.name or "",
+            user.timezone,
+            total_char_budget=16000,
+            max_notes=60,
+        )
         change_reason = "manual_rebuild" if rebuild_all else "initial_synthesis"
     else:
         if trigger_note_id is not None:
             target_trigger_note = next((n for n in active_notes if n.id == trigger_note_id), None)
         if target_trigger_note is None:
             target_trigger_note = active_notes[0]
-        selected_notes = [target_trigger_note]
+        notes_payload = [_serialize_note_for_persona(target_trigger_note, user.name or "", user.timezone)]
         change_reason = "incremental_capture"
-
-    notes_payload = [_serialize_note_for_persona(n, user.name, user.timezone) for n in selected_notes]
 
     user.about_me_status = "processing"
     user.about_me_error = None
@@ -440,6 +547,7 @@ def update_user_persona(
             existing_about_me=existing_bio,
             notes=notes_payload,
             mode=mode,
+            media_highlights=media_highlights,
             on_event=on_model_event,
         )
         synth_ms = int((time.monotonic() - synth_t0) * 1000)

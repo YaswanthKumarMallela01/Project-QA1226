@@ -169,11 +169,11 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
       <div className="h-1 w-full bg-gradient-to-r from-[#71C9CE] via-[#FF2E63] to-[#71C9CE]" />
 
       <header className="sticky top-0 z-30 border-b border-[#A6E3E9]/90 bg-[#E3FDFD]/90 dark:border-zinc-800 dark:bg-black/95 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 xl:px-8">
           {/* Left: Brand */}
           <Link
             to="/"
-            className="group inline-flex shrink-0 items-center gap-2.5 rounded-xl py-1 pr-2 text-base font-extrabold tracking-tight text-[#0F3D40] dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] whitespace-nowrap"
+            className="group inline-flex shrink-0 items-center gap-2 rounded-xl py-1 pr-1 text-[15px] lg:text-base font-extrabold tracking-tight text-[#0F3D40] dark:text-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] whitespace-nowrap"
           >
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#FF2E63] to-[#ff527d] text-white shadow-sm shadow-[#FF2E63]/30 transition group-hover:scale-105">
               <Sparkles className="h-4 w-4" />
@@ -181,10 +181,10 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
             <span>Project -QA1226</span>
           </Link>
 
-          {/* Center: Unified segmented nav rail on md+ */}
+          {/* Center: Unified segmented nav rail on lg+ (mobile/tablet uses scrollable row below) */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-1 rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/85 dark:border-zinc-800 dark:bg-[#0D0D10] p-1 shadow-2xs"
+            className="hidden lg:flex items-center gap-1 rounded-2xl border border-[#A6E3E9] bg-[#CBF1F5]/85 dark:border-zinc-800 dark:bg-[#0D0D10] p-1 shadow-2xs"
           >
             {navItems.map((item) => {
               const active = location.pathname === item.to;
@@ -194,7 +194,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 lg:px-3 py-1.5 text-[12.5px] lg:text-[13px] font-bold whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 xl:px-3 py-1.5 text-[12.5px] xl:text-[13px] font-bold whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] ${
                     active
                       ? 'bg-white text-[#0F3D40] shadow-xs ring-1 ring-[#FF2E63]/35 dark:bg-[#19191F] dark:text-white dark:ring-[#FF2E63]/70'
                       : 'text-[#0F3D40]/75 hover:bg-white/60 hover:text-[#0F3D40] dark:text-zinc-400 dark:hover:bg-[#141418] dark:hover:text-zinc-100'
@@ -227,7 +227,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
             })}
           </nav>
 
-          {/* Right: Ollama status chip, Cumulative stats (xl+), theme toggle, Log out */}
+          {/* Right: Ollama status chip, theme toggle, Log out (stats live in balanced sub-bar below so nothing ever clips) */}
           <div className="flex shrink-0 items-center gap-2">
             {(health || aiQueue) && (
               <Link
@@ -255,7 +255,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
                         : 'bg-emerald-500'
                   }`}
                 />
-                <span className="hidden sm:inline">
+                <span className="hidden xl:inline">
                   {!(aiQueue?.ai_reachable ?? health?.ai_reachable ?? true) ? 'Ollama paused' : 'Ollama'}
                 </span>
                 {aiQueue && aiQueue.total_queued > 0 && (
@@ -264,11 +264,6 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
                   </span>
                 )}
               </Link>
-            )}
-            {stats && (
-              <div className="hidden xl:flex items-center rounded-full border border-[#A6E3E9] bg-white/80 dark:border-zinc-800 dark:bg-[#0A0A0D] px-3.5 py-1.5 shadow-2xs">
-                {renderHabitItems(false)}
-              </div>
             )}
             <button
               type="button"
@@ -283,18 +278,20 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
               type="button"
               onClick={handleLogout}
               disabled={loggingOut}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-3.5 py-1.5 text-[13px] font-bold text-[#0F3D40] shadow-2xs hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#0A0A0D] dark:text-zinc-200 dark:hover:border-[#FF2E63]/60 dark:hover:text-[#FF2E63] transition whitespace-nowrap disabled:opacity-60"
+              aria-label={loggingOut ? 'Leaving...' : 'Log out'}
+              title="Log out"
+              className="inline-flex h-8 xl:h-auto items-center justify-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-2.5 xl:px-3.5 py-1.5 text-[13px] font-bold text-[#0F3D40] shadow-2xs hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#0A0A0D] dark:text-zinc-200 dark:hover:border-[#FF2E63]/60 dark:hover:text-[#FF2E63] transition whitespace-nowrap disabled:opacity-60"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span>{loggingOut ? 'Leaving...' : 'Log out'}</span>
+              <span className="hidden xl:inline">{loggingOut ? 'Leaving...' : 'Log out'}</span>
             </button>
           </div>
         </div>
 
-        {/* Clean mobile nav row */}
+        {/* Clean mobile/tablet nav row (< lg) */}
         <nav
           aria-label="Mobile navigation"
-          className="flex md:hidden items-center gap-1.5 overflow-x-auto border-t border-[#A6E3E9]/60 bg-[#CBF1F5]/50 dark:border-zinc-800 dark:bg-[#09090B] px-4 py-2"
+          className="flex lg:hidden items-center gap-1.5 overflow-x-auto border-t border-[#A6E3E9]/60 bg-[#CBF1F5]/50 dark:border-zinc-800 dark:bg-[#09090B] px-4 py-2"
         >
           {navItems.map((item) => {
             const active = location.pathname === item.to;
@@ -344,9 +341,9 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
           </div>
         )}
 
-        {/* Clean balanced habit summary bar below navbar on viewports < xl */}
+        {/* Clean balanced habit summary bar below navbar so top row stays airy at every zoom/viewport */}
         {stats && (
-          <div className="flex xl:hidden items-center justify-center border-t border-[#A6E3E9]/60 bg-white/55 dark:border-zinc-800 dark:bg-[#08080A] px-4 py-1.5">
+          <div className="flex items-center justify-center border-t border-[#A6E3E9]/60 bg-white/55 dark:border-zinc-800 dark:bg-[#08080A] px-4 py-1.5">
             {renderHabitItems(true)}
           </div>
         )}

@@ -231,11 +231,30 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             page.get_by_role("button", name="Save").click()
             page.get_by_text("Profile saved.").wait_for(state="visible", timeout=5000)
 
-            # Verify desktop navbar aligns on a single horizontal row with zero wrapping
-            nav_tops = page.evaluate(
-                "() => Array.from(document.querySelectorAll('header nav[aria-label=\"Primary navigation\"] a')).map(el => Math.round(el.getBoundingClientRect().top))"
-            )
-            assert len(nav_tops) == 6 and len(set(nav_tops)) == 1, f"Navbar wrapped across rows: {nav_tops}"
+            # Verify desktop navbar aligns on a single horizontal row with zero wrapping or right-edge clipping
+            for vp in ({"width": 1280, "height": 720}, {"width": 1366, "height": 768}, {"width": 1024, "height": 768}):
+                page.set_viewport_size(vp)
+                nav_check = page.evaluate(
+                    """() => {
+                        const header = document.querySelector('header');
+                        const hRect = header.getBoundingClientRect();
+                        const links = Array.from(header.querySelectorAll('nav[aria-label="Primary navigation"] a'));
+                        const tops = links.map(el => Math.round(el.getBoundingClientRect().top));
+                        const logoutBtn = Array.from(header.querySelectorAll('button')).find(b => (b.textContent || '').includes('Log out') || (b.getAttribute('aria-label') || '').includes('Log out'));
+                        const lRect = logoutBtn ? logoutBtn.getBoundingClientRect() : null;
+                        return {
+                            count: links.length,
+                            tops,
+                            headerRight: Math.round(hRect.right),
+                            logoutRight: lRect ? Math.round(lRect.right) : 0,
+                            scrollOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                        };
+                    }"""
+                )
+                assert nav_check["count"] == 6 and len(set(nav_check["tops"])) == 1, f"Navbar wrapped at {vp}: {nav_check}"
+                assert nav_check["logoutRight"] <= nav_check["headerRight"], f"Logout clipped at {vp}: {nav_check}"
+                assert nav_check["scrollOverflow"] <= 1, f"Horizontal overflow at {vp}: {nav_check}"
+            page.set_viewport_size({"width": 1280, "height": 800})
 
             # 5a. Decision Maker tab smoke test (start -> clarifying Q&A -> advice)
             page.get_by_role("link", name="Decision Maker").click()

@@ -614,6 +614,18 @@ export const api = {
     });
   },
 
+  approveAllPendingPersonaNotes(): Promise<{
+    approved_count: number;
+    note_ids: string[];
+    started: boolean;
+    updating: boolean;
+    message: string;
+  }> {
+    return apiFetch('/api/profile/persona/approve-all', {
+      method: 'POST',
+    });
+  },
+
   skipPersonaNote(noteId: string): Promise<{
     note_id: string;
     persona_status: 'skipped';

@@ -107,7 +107,7 @@ def test_persona_manual_approve_skip_and_first_person_prompt(db_session):
     assert "VERY SIMPLE" in sys_prompt
     assert "Yaswanth" in sys_prompt
     assert "DO NOT start every sentence with 'I'" in sys_prompt
-    assert "220 to 360 words" in sys_prompt
+    assert "260 to 440 words" in sys_prompt
     assert "Read EVERY single supplied note" in sys_prompt
 
     # Media highlights section appears explicitly when podcasts/movies/external notes exist
@@ -196,6 +196,31 @@ def test_persona_manual_approve_skip_and_first_person_prompt(db_session):
         included_ids = {item["id"] for item in (gem.last_persona_notes or [])}
         assert str(n_keep.id) in included_ids
         assert str(n_skip.id) not in included_ids
+
+        # Confirm batch approve-all merges ALL pending notes into existing About Me without dropping any
+        n_b1 = create_note_raw(db_session, user, "I love studying history every evening.")
+        n_b2 = create_note_raw(db_session, user, "Writing helps me understand my anger calmly.")
+        n_b1.enrichment_status = "completed"
+        n_b2.enrichment_status = "completed"
+        n_b1.persona_status = "pending"
+        n_b2.persona_status = "pending"
+        db_session.commit()
+
+        with TestClient(app) as client:
+            r_login = client.post(
+                "/api/auth/login",
+                json={"email": "approve@example.com", "password": "StrongPass123!"},
+            )
+            assert r_login.status_code == 200
+            csrf = {"X-CSRF-Token": client.cookies["qa1226_csrf"]}
+            r_all = client.post("/api/profile/persona/approve-all", headers=csrf)
+            assert r_all.status_code == 202
+            assert r_all.json()["approved_count"] == 2
+            persona_bus.wait_all(timeout=5.0)
+            batch_ids = {item["id"] for item in (gem.last_persona_notes or [])}
+            assert str(n_b1.id) in batch_ids
+            assert str(n_b2.id) in batch_ids
+            assert client.get("/api/profile/persona/pending").json()["count"] == 0
 
         # Confirm packing never drops newer long notes (like a recent podcast) when total text > char budget
         long_self = create_note_raw(db_session, user, "Old long journal entry. " * 250, manual_details={"title": "Old Long Thought"})

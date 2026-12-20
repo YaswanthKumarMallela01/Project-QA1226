@@ -146,6 +146,7 @@ def test_decision_prompts_include_plain_english_and_grounding():
     assert "<UNTRUSTED_QA_ANSWERS>" in a_user
     assert "My teammate" in a_user
     assert "likely_reaction" in a_sys
+    assert "Do NOT just repeat or rely only on the clarifying answers" in a_sys
 
 
 def test_decision_maker_full_flow_isolation_and_fallback(db_session):

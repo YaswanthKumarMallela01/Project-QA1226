@@ -264,9 +264,9 @@ export function App() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 pt-4 text-left">
             {[
               { metric: '0 bytes', label: 'Sent to external LLM APIs' },
-              { metric: '3-Way', label: 'Recall Query Intent Router' },
+              { metric: 'Digital Twin', label: 'Interactive Decision Maker' },
               { metric: '< 300ms', label: 'Exact SQL & Word Counting' },
-              { metric: '28 Passed', label: 'Pytest + Playwright E2E Suite' },
+              { metric: '37 Passed', label: 'Pytest + Playwright E2E Suite' },
             ].map((item) => (
               <div
                 key={item.label}
@@ -362,10 +362,10 @@ export function App() {
               Interactive Browser Sandbox
             </h2>
             <p className="text-sm text-[#0F3D40]/75 dark:text-zinc-400 leading-relaxed">
-              Test the <strong>Query Intent Router</strong>, <strong>exact word occurrence counter</strong>,{' '}
-              <strong>Capture pipeline simulator</strong>, <strong>Topics Atlas Memory Map</strong>, and{' '}
-              <strong>Read-Only About Me evolution</strong> right below on pre-loaded sample data. (Real
-              personal vaults run offline on your laptop with PostgreSQL + Gemma 4.)
+              Test the <strong>Query Intent Router</strong>, <strong>Decision Maker clarifying Q&amp;A</strong>,{' '}
+              <strong>exact word occurrence counter</strong>, <strong>Capture pipeline simulator</strong>,{' '}
+              <strong>Memory Map</strong>, and <strong>plain-English About Me evolution</strong> right below on
+              pre-loaded sample data. (Real personal vaults run offline on your laptop with PostgreSQL + Gemma 4.)
             </p>
           </div>
 
@@ -427,18 +427,18 @@ export function App() {
               },
               {
                 icon: Lock,
-                title: 'Read-Only Living "About Me" Persona (Issue #1)',
-                body: 'Progressively synthesizes Old About Me + New Note via Gemma 4 with immutable PersonaRevision history and 403 edit protection—giving Recall broader character context so narrow keyword hits never bias answers.',
+                title: 'Simple "About Me" + Batch Approve All (Issues #1 & #9)',
+                body: 'Writes a plain-English first-person About Me (including your name, favorite podcast/media habits, and varied sentences) with manual Update About Me, Skip, and Update All Pending (N) merge options plus immutable history.',
+              },
+              {
+                icon: Sparkles,
+                title: 'Decision Maker Digital Twin (Issue #12)',
+                body: 'Asks 2-4 plain-English clarifying questions for real-life "how would I react?" dilemmas, re-scans notes with your answers, and gives deep instinct vs. best-reaction suggestions grounded in About Me and your captured memories.',
               },
               {
                 icon: Database,
-                title: 'Verified AES-256-GCM Offsite Backups',
-                body: 'Automated pg_dump compressed with gzip, encrypted via scrypt + AES-256-GCM, verified immediately with pg_restore --list & SHA-256 manifests, synced to Google Drive, and required before 30-day Trash purge.',
-              },
-              {
-                icon: Terminal,
-                title: 'Live SSE Pipeline Telemetry Console',
-                body: 'Capture, Recall, and Profile stream real-time SSE stages—timer, streamed tokens, tok/s throughput, SQL/vector timings, and live Gemma 4 JSON output directly in a developer-grade console.',
+                title: 'Author-Grouped Map, Podcast Links & Encrypted Backups',
+                body: 'Organizes memories in a stationary By Author view (plus drift-free graphs), auto-extracts podcast guests and clickable URLs, and secures everything with scrypt + AES-256-GCM offsite backups verified by pg_restore.',
               },
             ].map((card) => {
               const Icon = card.icon;
@@ -507,7 +507,7 @@ export function App() {
                   'Docker Compose External Volumes',
                   'scrypt + AES-256-GCM Verified Backups',
                   'HMAC OTP + CSRF Double-Submit',
-                  '28 Automated Tests (Pytest + Postgres)',
+                  '37+ Automated Tests (Pytest + Postgres)',
                   'Playwright Headless Chromium E2E',
                 ],
               },

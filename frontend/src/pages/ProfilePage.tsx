@@ -91,6 +91,8 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
 
   const esRef = useRef<EventSource | null>(null);
   const runStartMsRef = useRef<number | null>(null);
+  const telemetryElapsedRef = useRef<number>(0);
+  telemetryElapsedRef.current = telemetry.elapsedMs;
 
   const applyProfileData = useCallback((res: Awaited<ReturnType<typeof api.getProfile>>) => {
     setEmail(res.email);
@@ -256,7 +258,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
   useEffect(() => {
     if (!updating) return;
     if (!runStartMsRef.current) {
-      runStartMsRef.current = Date.now() - (telemetry.elapsedMs || 0);
+      runStartMsRef.current = Date.now() - (telemetryElapsedRef.current || 0);
     }
     const sw = window.setInterval(() => {
       if (runStartMsRef.current) {
@@ -276,12 +278,43 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
           }
         })
         .catch(() => {});
-    }, 2000);
+    }, 2500);
     return () => {
       window.clearInterval(sw);
       window.clearInterval(poll);
     };
-  }, [applyProfileData, telemetry.elapsedMs, updating]);
+  }, [applyProfileData, updating]);
+
+  const handleApproveAllPending = async () => {
+    if (pendingNotes.length === 0 || updating) return;
+    setActingNoteId('__ALL__');
+    setError(null);
+    setMessage(null);
+    const count = pendingNotes.length;
+    try {
+      const res = await api.approveAllPendingPersonaNotes();
+      setPendingNotes([]);
+      setUpdating(true);
+      setAboutMeError(null);
+      setStreamText('');
+      setThinkingTail('');
+      setStageStates({
+        'Loading baseline': { status: 'in_progress', detail: `Merging About Me with all ${res.approved_count || count} pending notes...` },
+        'Analyzing memory': { status: 'waiting', detail: 'Separating personal reflections from quoted sources.' },
+        'Synthesizing persona': { status: 'waiting', detail: 'Writing complete first-person About Me via local Gemma 4.' },
+        'Saving portrait': { status: 'waiting', detail: 'Saving portrait & immutable snapshot.' },
+      });
+      setMessage(res.message);
+      runStartMsRef.current = Date.now();
+      setLiveStopwatchMs(0);
+      window.dispatchEvent(new Event('qa1226:persona-activity'));
+      attachPersonaStream(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to merge all pending notes into About Me.');
+    } finally {
+      setActingNoteId(null);
+    }
+  };
 
   const handleApprovePending = async (noteId: string) => {
     setActingNoteId(noteId);
@@ -416,9 +449,9 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
-      {/* Band 1: Equal-height Profile + Read-Only AI About Me alongside Gemma 4 Persona Stages */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
-        <div className="surface-card lg:col-span-7 flex flex-col justify-between rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none space-y-5">
+      {/* Band 1: Profile + Read-Only AI About Me alongside Gemma 4 Persona Stages (items-start avoids giant empty white gaps) */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+        <div className="surface-card lg:col-span-7 flex flex-col rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#A6E3E9]/60 dark:border-zinc-800">
             <div className="flex items-center gap-3.5">
               <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF2E63] to-[#ff5480] text-white font-extrabold text-sm shadow-sm shadow-[#FF2E63]/30">
@@ -508,13 +541,27 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
                 data-testid="profile-pending-approvals"
                 className="rounded-2xl border border-[#FF2E63]/35 bg-[#FF2E63]/5 dark:bg-[#140A0E] p-3.5 space-y-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-extrabold text-[#0F3D40] dark:text-zinc-100">
                     Pending About Me Approvals ({pendingNotes.length})
                   </span>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF2E63]">
-                    Review each note
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {pendingNotes.length >= 2 && (
+                      <button
+                        type="button"
+                        data-testid="persona-approve-all-btn"
+                        disabled={actingNoteId !== null || updating}
+                        onClick={() => void handleApproveAllPending()}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#FF2E63] px-3 text-[11px] font-bold text-white shadow-2xs hover:bg-[#e02454] transition disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {actingNoteId === '__ALL__' ? 'Merging...' : `Update All Pending (${pendingNotes.length})`}
+                      </button>
+                    )}
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF2E63]">
+                      Or review each
+                    </span>
+                  </div>
                 </div>
                 <ul className="space-y-2 max-h-56 overflow-y-auto pr-1">
                   {pendingNotes.map((pn) => (

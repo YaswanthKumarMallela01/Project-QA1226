@@ -5,6 +5,7 @@ import {
   MessageSquareText,
   Pin,
   PlusCircle,
+  Scale,
   Search,
   Send,
   Sparkles,
@@ -14,13 +15,14 @@ import {
 import {
   INITIAL_ABOUT_ME,
   INITIAL_DEMO_NOTES,
+  SANDBOX_DECISIONS,
   runSandboxRecall,
   type DemoNote,
   type SandboxRecallMode,
 } from '../demoData';
 import { RichText } from './RichText';
 
-type SandboxTab = 'recall' | 'capture' | 'map' | 'profile';
+type SandboxTab = 'recall' | 'decisions' | 'capture' | 'map' | 'profile';
 
 const PRESET_QUERIES = [
   'How many movies have I watched this year?',
@@ -61,6 +63,12 @@ export function InteractiveSandbox() {
   // Map sandbox state
   const [activeTopic, setActiveTopic] = useState<string | null>(null);
   const [selectedMapNodeId, setSelectedMapNodeId] = useState<string>('topic:Cinema');
+
+  // Decision Maker sandbox state
+  const [decisionIdx, setDecisionIdx] = useState(0);
+  const [decisionStep, setDecisionStep] = useState<'qa' | 'result'>('qa');
+  const [decisionAnswers, setDecisionAnswers] = useState<Record<string, string>>({});
+  const currentDecision = SANDBOX_DECISIONS[decisionIdx];
 
   const firstPersonDetected = /\b(i|i'm|i've|my|mine|me)\b/i.test(draft);
 
@@ -207,6 +215,7 @@ export function InteractiveSandbox() {
           {(
             [
               { id: 'recall', label: 'Recall', icon: MessageSquareText },
+              { id: 'decisions', label: 'Decision Maker', icon: Scale },
               { id: 'capture', label: 'Capture', icon: PlusCircle },
               { id: 'map', label: 'Memory Map', icon: Compass },
               { id: 'profile', label: 'Profile', icon: User },
@@ -694,6 +703,144 @@ export function InteractiveSandbox() {
                 </>
               ) : null}
             </div>
+          </div>
+        )}
+
+        {tab === 'decisions' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              {SANDBOX_DECISIONS.map((d, idx) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => {
+                    setDecisionIdx(idx);
+                    setDecisionStep('qa');
+                    setDecisionAnswers({});
+                  }}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                    decisionIdx === idx
+                      ? 'border-[#FF2E63] bg-[#FF2E63] text-white'
+                      : 'border-[#A6E3E9] bg-white text-[#0F3D40] hover:border-[#FF2E63]/50 dark:border-zinc-800 dark:bg-[#111115] dark:text-zinc-200'
+                  }`}
+                >
+                  Scenario {idx + 1}
+                </button>
+              ))}
+            </div>
+
+            <div className="rounded-2xl border border-[#A6E3E9] bg-[#E3FDFD]/55 dark:border-zinc-800 dark:bg-black p-4 space-y-2">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#FF2E63]">
+                Situation Question
+              </div>
+              <p className="text-sm font-bold text-[#0F3D40] dark:text-zinc-100">{currentDecision.situation}</p>
+            </div>
+
+            {decisionStep === 'qa' ? (
+              <div className="space-y-3 rounded-2xl border border-[#A6E3E9] bg-white/90 dark:border-zinc-800 dark:bg-[#09090B] p-5">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-[#FF2E63]">
+                  Step 2 · Quick Clarifying Questions (Optional)
+                </div>
+                {currentDecision.questions.map((q) => (
+                  <div key={q.id} className="space-y-2 rounded-xl border border-[#A6E3E9]/70 bg-[#E3FDFD]/45 dark:border-zinc-800 dark:bg-[#111115] p-3.5">
+                    <div className="text-xs font-extrabold">{q.q}</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {q.options.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => setDecisionAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                          className={`rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                            decisionAnswers[q.id] === opt
+                              ? 'border-[#FF2E63] bg-[#FF2E63] text-white'
+                              : 'border-[#A6E3E9] bg-white text-[#0F3D40] dark:border-zinc-700 dark:bg-[#18181D] dark:text-zinc-200'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setDecisionStep('result')}
+                    className="rounded-xl border border-[#A6E3E9] px-4 py-2 text-xs font-bold dark:border-zinc-700"
+                  >
+                    Skip &amp; suggest now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDecisionStep('result')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF2E63] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#e02454] transition"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Get my reaction &amp; suggestions
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-[#A6E3E9] border-l-4 border-l-[#FF2E63] bg-white/95 dark:border-zinc-800 dark:border-l-[#FF2E63] dark:bg-[#09090B] p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#FF2E63]">
+                      How You Would Likely React
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setDecisionStep('qa')}
+                      className="text-[11px] font-bold underline decoration-[#FF2E63]/60"
+                    >
+                      Change answers
+                    </button>
+                  </div>
+                  <RichText text={currentDecision.likelyReaction} className="text-xs sm:text-sm text-[#0F3D40] dark:text-zinc-100" />
+                  <div className="rounded-xl bg-[#E3FDFD]/60 dark:bg-[#111115] p-3 text-xs space-y-1">
+                    <div className="font-extrabold uppercase tracking-wider text-[10px] opacity-70">
+                      Why this fits your pattern
+                    </div>
+                    <RichText text={currentDecision.whyPattern} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {currentDecision.options.map((opt) => (
+                    <div
+                      key={opt.title}
+                      className={`rounded-2xl border p-4 space-y-2 text-xs ${
+                        opt.best
+                          ? 'border-[#FF2E63] bg-[#FF2E63]/6 dark:bg-[#FF2E63]/10'
+                          : 'border-[#A6E3E9] bg-white/85 dark:border-zinc-800 dark:bg-[#0B0B0F]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-extrabold">{opt.title}</span>
+                        {opt.best && (
+                          <span className="rounded-full bg-[#FF2E63] px-2 py-0.5 text-[10px] font-bold text-white">
+                            Best
+                          </span>
+                        )}
+                      </div>
+                      <p className="leading-relaxed opacity-90">{opt.action}</p>
+                      <p className="border-t border-[#A6E3E9]/50 dark:border-zinc-800 pt-2 text-[11px] opacity-75">
+                        <strong>Trade-off:</strong> {opt.tradeOff}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold opacity-80">
+                  <span>Grounded in:</span>
+                  {currentDecision.citations.map((c) => (
+                    <span
+                      key={c}
+                      className="rounded-full border border-[#A6E3E9] bg-white px-2.5 py-0.5 dark:border-zinc-700 dark:bg-[#141418]"
+                    >
+                      {c}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

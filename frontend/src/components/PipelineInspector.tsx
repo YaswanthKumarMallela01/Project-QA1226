@@ -54,7 +54,7 @@ export function PipelineStagesPanel({
     <div
       data-testid={testId}
       aria-live="polite"
-      className="surface-card flex h-full flex-col justify-between rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none space-y-3.5"
+      className="surface-card flex flex-col rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-5 sm:p-6 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none space-y-3.5"
     >
       <div className="space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#A6E3E9]/60 dark:border-zinc-800">

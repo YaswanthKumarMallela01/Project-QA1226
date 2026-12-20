@@ -41,27 +41,41 @@ class PersonaProgressBus:
         )
         self._active_users: set[str] = set()
         self._pending_dirty: dict[str, uuid.UUID | None] = {}
+        self._pending_batch_ids: dict[str, list[uuid.UUID]] = {}
         self._threads: dict[str, threading.Thread] = {}
 
-    def try_claim_or_queue(self, uid: str, note_id: uuid.UUID | None) -> bool:
+    def try_claim_or_queue(
+        self,
+        uid: str,
+        note_id: uuid.UUID | None,
+        *,
+        batch_note_ids: list[uuid.UUID] | None = None,
+    ) -> bool:
         with self._lock:
             if uid in self._active_users:
-                # Coalesce multiple rapid captures into one follow-up synthesis pass
+                # Coalesce rapid single or batch approvals without losing approved note IDs
                 self._pending_dirty[uid] = note_id
+                existing = self._pending_batch_ids.get(uid, [])
+                add_ids = list(batch_note_ids or ([note_id] if note_id is not None else []))
+                merged = list(dict.fromkeys([*existing, *add_ids]))
+                if merged:
+                    self._pending_batch_ids[uid] = merged
                 return False
             self._active_users.add(uid)
             self._pending_dirty.pop(uid, None)
+            self._pending_batch_ids.pop(uid, None)
             self._history[uid] = []
             return True
 
-    def pop_pending_dirty(self, uid: str) -> tuple[bool, uuid.UUID | None]:
+    def pop_pending_dirty(self, uid: str) -> tuple[bool, uuid.UUID | None, list[uuid.UUID] | None]:
         with self._lock:
             if uid in self._pending_dirty:
                 nid = self._pending_dirty.pop(uid)
+                batch_ids = self._pending_batch_ids.pop(uid, None)
                 self._history[uid] = []
-                return True, nid
+                return True, nid, batch_ids
             self._active_users.discard(uid)
-            return False, None
+            return False, None, None
 
     def register_thread(self, uid: str, thread: threading.Thread) -> None:
         with self._lock:
@@ -348,6 +362,7 @@ def update_user_persona(
     user_id: uuid.UUID,
     *,
     trigger_note_id: uuid.UUID | None = None,
+    batch_note_ids: list[uuid.UUID] | None = None,
     rebuild_all: bool = False,
     provider: GeminiProvider | None = None,
     settings: Settings | None = None,
@@ -425,14 +440,24 @@ def update_user_persona(
         return user
 
     existing_bio = (user.about_me or "").strip()
-    mode = "initial" if (rebuild_all or not existing_bio) else "incremental"
+    clean_batch_ids = list(dict.fromkeys(batch_note_ids or []))
+    if rebuild_all or not existing_bio:
+        mode = "initial"
+    elif len(clean_batch_ids) >= 2:
+        mode = "batch"
+    else:
+        mode = "incremental"
 
     emit(
         "Loading baseline",
         "in_progress",
         "Reading current About Me baseline and active memories..."
         if mode == "incremental"
-        else f"Preparing initial synthesis across {len(active_notes)} active note(s)...",
+        else (
+            f"Merging current About Me with {len(clean_batch_ids)} newly approved pending note(s)..."
+            if mode == "batch"
+            else f"Preparing initial synthesis across {len(active_notes)} active note(s)..."
+        ),
         trace_line=f"[postgres] Loading user persona baseline (mode={mode}, existing_chars={len(existing_bio)}, notes={len(active_notes)})",
         phase="loading",
     )
@@ -448,9 +473,24 @@ def update_user_persona(
             max_notes=60,
         )
         change_reason = "manual_rebuild" if rebuild_all else "initial_synthesis"
+    elif mode == "batch":
+        id_set = set(clean_batch_ids)
+        batch_notes_desc = [n for n in active_notes if n.id in id_set]
+        if not batch_notes_desc:
+            batch_notes_desc = active_notes
+        notes_payload = _pack_notes_for_full_synthesis(
+            batch_notes_desc,
+            user.name or "",
+            user.timezone,
+            total_char_budget=16000,
+            max_notes=60,
+        )
+        target_trigger_note = batch_notes_desc[0]
+        change_reason = "batch_approve"
     else:
-        if trigger_note_id is not None:
-            target_trigger_note = next((n for n in active_notes if n.id == trigger_note_id), None)
+        single_id = trigger_note_id or (clean_batch_ids[0] if clean_batch_ids else None)
+        if single_id is not None:
+            target_trigger_note = next((n for n in active_notes if n.id == single_id), None)
         if target_trigger_note is None:
             target_trigger_note = active_notes[0]
         notes_payload = [_serialize_note_for_persona(target_trigger_note, user.name or "", user.timezone)]
@@ -654,9 +694,15 @@ def update_user_persona(
         return user
 
 
-def _run_persona_worker(user_id: uuid.UUID, initial_note_id: uuid.UUID | None, rebuild_all: bool) -> None:
+def _run_persona_worker(
+    user_id: uuid.UUID,
+    initial_note_id: uuid.UUID | None,
+    initial_batch_ids: list[uuid.UUID] | None,
+    rebuild_all: bool,
+) -> None:
     uid = str(user_id)
     current_note_id = initial_note_id
+    current_batch_ids = list(initial_batch_ids or [])
     first_pass = True
     try:
         while True:
@@ -667,6 +713,7 @@ def _run_persona_worker(user_id: uuid.UUID, initial_note_id: uuid.UUID | None, r
                     db,
                     user_id,
                     trigger_note_id=current_note_id,
+                    batch_note_ids=current_batch_ids or None,
                     rebuild_all=rebuild_all and first_pass,
                     emit_progress=True,
                 )
@@ -675,10 +722,11 @@ def _run_persona_worker(user_id: uuid.UUID, initial_note_id: uuid.UUID | None, r
 
             first_pass = False
             persona_bus.finish(uid)
-            has_more, next_note_id = persona_bus.pop_pending_dirty(uid)
+            has_more, next_note_id, next_batch_ids = persona_bus.pop_pending_dirty(uid)
             if not has_more:
                 break
             current_note_id = next_note_id
+            current_batch_ids = list(next_batch_ids or [])
     finally:
         persona_bus.unregister_thread(uid, threading.current_thread())
 
@@ -687,15 +735,16 @@ def schedule_persona_update_background(
     user_id: uuid.UUID,
     *,
     trigger_note_id: uuid.UUID | None = None,
+    batch_note_ids: list[uuid.UUID] | None = None,
     rebuild_all: bool = False,
 ) -> bool:
     uid = str(user_id)
-    claimed = persona_bus.try_claim_or_queue(uid, trigger_note_id)
+    claimed = persona_bus.try_claim_or_queue(uid, trigger_note_id, batch_note_ids=batch_note_ids)
     if not claimed:
         return False
     th = threading.Thread(
         target=_run_persona_worker,
-        args=(user_id, trigger_note_id, rebuild_all),
+        args=(user_id, trigger_note_id, list(batch_note_ids or []), rebuild_all),
         name=f"qa1226-persona-{uid[:8]}",
         daemon=True,
     )

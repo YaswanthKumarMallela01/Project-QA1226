@@ -132,7 +132,10 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   const retryTimerRef = useRef<number | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const esRef = useRef<EventSource | null>(null);
+  const sseConnectedRef = useRef<boolean>(false);
   const runStartMsRef = useRef<number | null>(null);
+  const telemetryElapsedRef = useRef<number>(0);
+  const storageTimerRef = useRef<number | null>(null);
   const textRef = useRef<string>('');
 
   const readSessionState = (): Partial<CaptureSessionState> => {
@@ -203,6 +206,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   const [telemetry, setTelemetry] = useState<PipelineTelemetry>(
     () => initialSession.telemetry || DEFAULT_TELEMETRY,
   );
+  telemetryElapsedRef.current = telemetry.elapsedMs;
   const [showDevConsole, setShowDevConsole] = useState<boolean>(
     initialSession.showDevConsole ?? true,
   );
@@ -214,6 +218,34 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [personaActionBusyId, setPersonaActionBusyId] = useState<string | null>(null);
   const [personaActionMessage, setPersonaActionMessage] = useState<Record<string, string>>({});
+  const [captureError, setCaptureError] = useState<string | null>(null);
+
+  const pendingSessionNotes = useMemo(
+    () => sessionNotes.filter((n) => n.enrichment_status === 'completed' && n.persona_status === 'pending'),
+    [sessionNotes],
+  );
+
+  const handleApproveAllSessionPending = async () => {
+    if (pendingSessionNotes.length === 0) return;
+    setPersonaActionBusyId('__ALL__');
+    try {
+      const res = await api.approveAllPendingPersonaNotes();
+      const approvedSet = new Set(res.note_ids || []);
+      setSessionNotes((prev) =>
+        prev.map((item) =>
+          approvedSet.has(item.id) || (item.enrichment_status === 'completed' && item.persona_status === 'pending')
+            ? { ...item, persona_status: 'approved' }
+            : item,
+        ),
+      );
+      window.dispatchEvent(new Event('qa1226:persona-activity'));
+      broadcastNoteSync('persona_updated');
+    } catch (err) {
+      setCaptureError(err instanceof ApiError ? err.message : 'Unable to merge all pending notes into About Me.');
+    } finally {
+      setPersonaActionBusyId(null);
+    }
+  };
 
   const handleApprovePersona = async (note: Note) => {
     setPersonaActionBusyId(note.id);
@@ -264,43 +296,16 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       ? ownerName
       : undefined;
 
-  useEffect(() => {
-    try {
-      const payload: CaptureSessionState = {
-        sessionNotes,
-        activeNoteId,
-        pipelineVisible,
-        processing,
-        stageStates,
-        consoleLogs,
-        streamText,
-        thinkingTail,
-        telemetry,
-        showDevConsole,
-        showManualFields,
-        manualAuthor,
-        manualTitle,
-        manualSource,
-        manualSourceType,
-        manualSourceUrl,
-        manualNoteType,
-        manualTopics,
-        manualImportance,
-      };
-      window.sessionStorage.setItem(sessionKey, JSON.stringify(payload));
-    } catch {
-      // ignore storage failure
-    }
-  }, [
-    sessionKey,
+  const latestSnapshotRef = useRef<CaptureSessionState | null>(null);
+  const currentSnapshot: CaptureSessionState = {
     sessionNotes,
     activeNoteId,
     pipelineVisible,
     processing,
     stageStates,
-    consoleLogs,
-    streamText,
-    thinkingTail,
+    consoleLogs: consoleLogs.slice(-40),
+    streamText: streamText.slice(-5000),
+    thinkingTail: thinkingTail.slice(-400),
     telemetry,
     showDevConsole,
     showManualFields,
@@ -312,7 +317,62 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     manualNoteType,
     manualTopics,
     manualImportance,
+  };
+  latestSnapshotRef.current = currentSnapshot;
+
+  const flushSessionSnapshot = useCallback(() => {
+    try {
+      if (latestSnapshotRef.current) {
+        window.sessionStorage.setItem(sessionKey, JSON.stringify(latestSnapshotRef.current));
+      }
+    } catch {
+      // ignore storage failure
+    }
+  }, [sessionKey]);
+
+  // Write immediately on discrete session changes; debounce only high-frequency token streaming
+  useEffect(() => {
+    flushSessionSnapshot();
+  }, [
+    flushSessionSnapshot,
+    sessionNotes,
+    activeNoteId,
+    pipelineVisible,
+    processing,
+    showDevConsole,
+    showManualFields,
+    manualAuthor,
+    manualTitle,
+    manualSource,
+    manualSourceType,
+    manualSourceUrl,
+    manualNoteType,
+    manualTopics,
+    manualImportance,
   ]);
+
+  useEffect(() => {
+    if (!processing) return;
+    if (storageTimerRef.current) {
+      window.clearTimeout(storageTimerRef.current);
+    }
+    storageTimerRef.current = window.setTimeout(() => {
+      flushSessionSnapshot();
+      storageTimerRef.current = null;
+    }, 300);
+    return () => {
+      if (storageTimerRef.current) {
+        window.clearTimeout(storageTimerRef.current);
+        storageTimerRef.current = null;
+      }
+    };
+  }, [flushSessionSnapshot, processing, stageStates, consoleLogs, streamText, thinkingTail, telemetry]);
+
+  useEffect(() => {
+    return () => {
+      flushSessionSnapshot();
+    };
+  }, [flushSessionSnapshot]);
 
   const upsertSessionNote = useCallback((note: Note) => {
     setSessionNotes((prev) => {
@@ -419,10 +479,11 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Stable stopwatch interval — never recreate on streamed token updates
   useEffect(() => {
     if (!processing) return;
     if (!runStartMsRef.current) {
-      runStartMsRef.current = Date.now() - (telemetry.elapsedMs || 0);
+      runStartMsRef.current = Date.now() - (telemetryElapsedRef.current || 0);
     }
     const id = window.setInterval(() => {
       if (runStartMsRef.current) {
@@ -430,20 +491,24 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       }
     }, 100);
     return () => window.clearInterval(id);
-  }, [processing, telemetry.elapsedMs]);
+  }, [processing]);
 
+  // Fallback reconciliation poll ONLY runs when SSE stream is not actively connected
   useEffect(() => {
     if (!processing || !activeNoteId) return;
     const idToPoll = activeNoteId;
     const timer = window.setInterval(() => {
+      if (sseConnectedRef.current) return;
       void api
         .getNote(idToPoll)
         .then((res) => {
           if (res.note.enrichment_status === 'completed') {
             esRef.current?.close();
+            sseConnectedRef.current = false;
             finishWithNote(res.note);
           } else if (res.note.enrichment_status === 'pending' && res.note.enrichment_error) {
             esRef.current?.close();
+            sseConnectedRef.current = false;
             upsertSessionNote(res.note);
             setProcessing(false);
             setStageStates((prev) => ({
@@ -456,7 +521,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
           }
         })
         .catch(() => {});
-    }, 1500);
+    }, 2000);
     pollTimerRef.current = timer;
     return () => {
       window.clearInterval(timer);
@@ -603,7 +668,12 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
           withCredentials: true,
         });
         esRef.current = es;
+        sseConnectedRef.current = true;
+        es.onopen = () => {
+          sseConnectedRef.current = true;
+        };
         es.addEventListener('progress', (event) => {
+          sseConnectedRef.current = true;
           try {
             const rawParsed = JSON.parse((event as MessageEvent).data);
             const data = typeof rawParsed === 'string' ? JSON.parse(rawParsed) : rawParsed;
@@ -664,6 +734,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
             }
             if (stage === 'Stored') {
               es.close();
+              sseConnectedRef.current = false;
               setProcessing(false);
               if (typeof data.total_ms === 'number') {
                 setLiveStopwatchMs(data.total_ms);
@@ -688,6 +759,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         });
         es.onerror = () => {
           es.close();
+          sseConnectedRef.current = false;
           appendTrace(
             runStartMsRef.current ? Date.now() - runStartMsRef.current : 0,
             '[sse] Connection interrupted — reconciling state via /api/notes/{id}',
@@ -696,11 +768,15 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
           void api
             .getNote(initialNote.id)
             .then((res) => {
-              finishWithNote(res.note);
+              if (res.note.enrichment_status === 'completed' || res.note.enrichment_error) {
+                finishWithNote(res.note);
+              }
+              // Otherwise keep processing=true so the fallback poll tracks completion smoothly
             })
             .catch(() => {});
         };
       } catch {
+        sseConnectedRef.current = false;
         setProcessing(false);
         onNoteSaved();
       }
@@ -717,6 +793,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       }
       setSaving(true);
       setRetryStatus(null);
+      setCaptureError(null);
 
       try {
         const manualDetails = buildManualDetails(payloadText);
@@ -737,8 +814,13 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         subscribeToProgress(res.note);
         broadcastNoteSync('note_created', res.note.id);
         onNoteSaved();
-      } catch {
+      } catch (err) {
         setSaving(false);
+        if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+          setCaptureError(err.message);
+          setRetryStatus(null);
+          return;
+        }
         setRetryStatus('Not saved yet - retrying');
         const nextDelay = Math.min(30000, retryDelayMs * 2);
         retryTimerRef.current = window.setTimeout(() => {
@@ -753,6 +835,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
       manualTitle,
       manualSource,
       manualSourceType,
+      manualSourceUrl,
       manualNoteType,
       manualTopics,
       manualImportance,
@@ -799,7 +882,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <div
-        className={`grid grid-cols-1 gap-6 items-stretch ${
+        className={`grid grid-cols-1 gap-6 items-start ${
           pipelineVisible ? 'lg:grid-cols-12' : 'max-w-4xl mx-auto'
         }`}
       >
@@ -1067,6 +1150,12 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
               </div>
             )}
 
+            {captureError && (
+              <div role="alert" className="rounded-xl border border-[#FF2E63]/40 bg-[#FF2E63]/8 px-3.5 py-2 text-xs font-semibold text-[#FF2E63]">
+                {captureError}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1155,15 +1244,31 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                 Captured in this session ({sessionNotes.length})
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={clearSessionDisplay}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-3 py-1.5 text-xs font-bold text-[#0F3D40] hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#141418] dark:text-zinc-200 transition"
-              title="Hides cards from Capture view only; all notes remain safely saved in Notes."
-            >
-              <X className="h-3.5 w-3.5" />
-              Clear session view
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {pendingSessionNotes.length >= 2 && (
+                <button
+                  type="button"
+                  data-testid="capture-approve-all-btn"
+                  disabled={personaActionBusyId !== null}
+                  onClick={() => void handleApproveAllSessionPending()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF2E63] px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs hover:bg-[#e02454] transition disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {personaActionBusyId === '__ALL__'
+                    ? 'Merging...'
+                    : `Update About Me with all (${pendingSessionNotes.length})`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearSessionDisplay}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#A6E3E9] bg-white/85 px-3 py-1.5 text-xs font-bold text-[#0F3D40] hover:border-[#FF2E63]/50 hover:text-[#FF2E63] dark:border-zinc-800 dark:bg-[#141418] dark:text-zinc-200 transition"
+                title="Hides cards from Capture view only; all notes remain safely saved in Notes."
+              >
+                <X className="h-3.5 w-3.5" />
+                Clear session view
+              </button>
+            </div>
           </div>
 
           <div

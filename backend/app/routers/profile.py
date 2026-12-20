@@ -145,6 +145,54 @@ def approve_note_for_persona(
     }
 
 
+@router.post("/profile/persona/approve-all", status_code=status.HTTP_202_ACCEPTED)
+def approve_all_pending_notes_for_persona(
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    pending_notes = list(
+        db.execute(
+            select(Note)
+            .where(
+                Note.user_id == user.id,
+                Note.deleted_at.is_(None),
+                Note.enrichment_status == "completed",
+                Note.persona_status == "pending",
+            )
+            .order_by(Note.created_at.asc())
+        ).scalars().all()
+    )
+    if not pending_notes:
+        return {
+            "approved_count": 0,
+            "note_ids": [],
+            "started": False,
+            "updating": persona_bus.is_running(str(user.id)),
+            "message": "No pending notes waiting for About Me approval.",
+        }
+    note_ids: list[uuid.UUID] = []
+    for n in pending_notes:
+        n.persona_status = "approved"
+        note_ids.append(n.id)
+    db.commit()
+    started = schedule_persona_update_background(
+        user.id,
+        trigger_note_id=note_ids[-1],
+        batch_note_ids=note_ids,
+    )
+    return {
+        "approved_count": len(note_ids),
+        "note_ids": [str(nid) for nid in note_ids],
+        "started": started,
+        "updating": True,
+        "message": (
+            f"Approved all {len(note_ids)} pending notes — merging them into About Me without losing earlier details."
+            if started
+            else f"Approved all {len(note_ids)} pending notes — queued behind the active About Me update."
+        ),
+    }
+
+
 @router.post("/profile/persona/notes/{note_id}/skip")
 def skip_note_for_persona(
     note_id: uuid.UUID,

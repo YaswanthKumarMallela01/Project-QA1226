@@ -214,9 +214,100 @@ export const INITIAL_DEMO_NOTES: DemoNote[] = [
   },
 ];
 
-export const INITIAL_ABOUT_ME = `**Rohan Kulkarni** is a deliberate, systems-oriented thinker who values quiet depth over noise across both technology and art.
+export const INITIAL_ABOUT_ME = `I'm **Rohan Kulkarni**. Most days I care about keeping things simple, honest, and focused instead of chasing noise.
 
-In his creative taste, he rejects loud CGI spectacle in favor of slow, character-driven stories like *Interstellar*, *Arrival*, and *Past Lives*—drawn to themes of time, emotional honesty, and stillness. In daily work and fitness, he protects unbroken blocks of **deep focus**, favors repeatable systems over fleeting motivation, and stays fiercely committed to **local-first digital privacy**.`;
+Quiet, thoughtful stories draw me in most — movies like *Interstellar*, *Arrival*, and *Past Lives* stick with me because they focus on real feelings, time, and patience rather than loud explosions. Alongside films, I keep coming back to books like *Atomic Habits* and *Deep Work* for practical habits that last.
+
+Protecting my attention matters a lot to me. Silent morning runs and distraction-free work help keep my mind steady, and I want my personal thoughts to stay completely private on my own laptop rather than living on someone else's cloud server.`;
+
+export interface SandboxDecisionPreset {
+  id: string;
+  situation: string;
+  questions: { id: string; q: string; options: string[] }[];
+  likelyReaction: string;
+  whyPattern: string;
+  options: { title: string; action: string; tradeOff: string; best?: boolean }[];
+  watchOut: string;
+  nextStep: string;
+  citations: string[];
+}
+
+export const SANDBOX_DECISIONS: SandboxDecisionPreset[] = [
+  {
+    id: 'd-1',
+    situation: 'A friend keeps making excuses and ignoring my messages. How would I react, and how should I react?',
+    questions: [
+      { id: 'q1', q: 'How close is this friend to you?', options: ['Very close friend', 'Casual friend', 'Work friend'] },
+      { id: 'q2', q: 'How are you feeling right now?', options: ['Hurt and tired', 'Angry', 'Mostly calm'] },
+    ],
+    likelyReaction:
+      'At first, you would probably pull back quietly and act like it does not bother you, protecting your peace instead of starting a fight.\n\nUnderneath, though, you notice inconsistency fast — if effort feels one-sided, frustration builds silently until you distance yourself completely.',
+    whyPattern:
+      'Your About Me highlights that you value honesty, calm depth, and real effort over noise. Your saved note *Past Lives & Outgrowing Versions* reflects the idea that people sometimes grow apart silently, and *Protect Unbroken Focus Blocks* shows you guard your mental space carefully.\n\nEven when your answers are short, that combination points toward stepping back quietly instead of chasing endless small talk.',
+    options: [
+      {
+        title: 'One calm, honest check-in',
+        action:
+          'Send one short message with zero guilt: "Hey, feels like we have been out of sync lately. I value our friendship — let me know when you actually have space to catch up." Then leave the ball in their court.',
+        tradeOff: 'Clear and respectful; removes guessing while protecting your self-respect.',
+        best: true,
+      },
+      {
+        title: 'Give quiet space first',
+        action:
+          'Pause texting for two weeks and focus on your own routine, runs, and deep work. Watch whether they make effort when you stop initiating.',
+        tradeOff: 'Easy on your energy, though it leaves things unsaid longer.',
+      },
+      {
+        title: 'Let the friendship adjust naturally',
+        action:
+          'Accept that they may belong in a lighter chapter of your life right now without forcing closeness or holding resentment.',
+        tradeOff: 'Protects your peace, though it can feel bittersweet.',
+      },
+    ],
+    watchOut:
+      'Avoid swinging straight from silence to cutting someone off without checking once. A single calm sentence gives clarity without wasting energy.',
+    nextStep: 'Put your phone away for 15 minutes and draft one short, neutral message before deciding whether to send it.',
+    citations: ['Past Lives & Outgrowing Versions', 'Protect Unbroken Focus Blocks', 'Silent 5km Morning Run'],
+  },
+  {
+    id: 'd-2',
+    situation: 'Someone pushed a noisy last-minute meeting into my quiet deep-work block. What should I do?',
+    questions: [
+      { id: 'q1', q: 'Is the request truly urgent today?', options: ['No, it can wait', 'Maybe urgent', 'Yes, real deadline'] },
+      { id: 'q2', q: 'Who asked for the meeting?', options: ['Teammate', 'Manager', 'External client'] },
+    ],
+    likelyReaction:
+      'Inside, you would feel instant irritation at losing quiet focus time you planned carefully. On the outside, you might agree politely just to keep things moving, then feel drained all afternoon.',
+    whyPattern:
+      'Your notes repeatedly connect calm attention with doing meaningful work — *Protect Unbroken Focus Blocks* and *Systems Over Goals* both emphasize guarding habits over reacting to noise. Saying yes automatically breaks the exact system that keeps you steady.',
+    options: [
+      {
+        title: 'Offer a clear later slot',
+        action:
+          'Reply warmly: "I am heads-down finishing a deliverable right now — can we handle this async, or grab 20 minutes at 3 PM?"',
+        tradeOff: 'Protects your deep block while still showing you are reliable.',
+        best: true,
+      },
+      {
+        title: 'Ask for the goal async first',
+        action:
+          'Request a 3-line summary before accepting. Half of urgent meetings solve themselves cleanly in writing.',
+        tradeOff: 'Saves time and sharpens clarity, though some people prefer quick voice chats.',
+      },
+      {
+        title: 'Take it only if truly critical',
+        action:
+          'If a real blocker exists, cap it strictly at 15 minutes and shift your deep work block instead of dropping it.',
+        tradeOff: 'Keeps teamwork smooth without abandoning your system.',
+      },
+    ],
+    watchOut:
+      'Do not say yes out of habit and then resent the interruption. Clear timing boundaries earn more respect than silent frustration.',
+    nextStep: 'Send one polite message proposing an async note or an afternoon time slot.',
+    citations: ['Protect Unbroken Focus Blocks', 'Systems Over Goals'],
+  },
+];
 
 export type SandboxRecallMode = 'auto' | 'focused' | 'analytics' | 'deep';
 

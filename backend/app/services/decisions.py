@@ -439,7 +439,7 @@ def start_decision_session(
         trace_line=f"[search] Running keyword + hybrid scan for situation ({len(clean_situation)} chars)",
     )
     matched_notes, keywords = _retrieve_decision_notes(
-        db, user, clean_situation, limit=8, gem=gem, settings=cfg
+        db, user, clean_situation, limit=12, gem=gem, settings=cfg
     )
     hydrated_notes, notes_by_id = _hydrate_notes_with_raw_text(db, user, matched_notes)
     emit(
@@ -648,7 +648,7 @@ def complete_decision_session(
         trace_line=f"[search] Merging keyword + hybrid matches using situation + {len(non_empty_answers)} answer(s)",
     )
     new_matches, keywords = _retrieve_decision_notes(
-        db, user, combined_query, limit=8, gem=gem, settings=cfg
+        db, user, combined_query, limit=12, gem=gem, settings=cfg
     )
     merged_dict: dict[str, dict[str, Any]] = {}
     for m in [*new_matches, *(row.matched_notes or [])]:
@@ -661,7 +661,7 @@ def complete_decision_session(
             prev_kw = merged_dict[nid].get("matched_keywords") or []
             cur_kw = m.get("matched_keywords") or []
             merged_dict[nid]["matched_keywords"] = list(dict.fromkeys([*prev_kw, *cur_kw]))[:8]
-    final_matched_notes = list(merged_dict.values())[:8]
+    final_matched_notes = list(merged_dict.values())[:12]
     hydrated_notes, notes_by_id = _hydrate_notes_with_raw_text(db, user, final_matched_notes)
 
     emit(

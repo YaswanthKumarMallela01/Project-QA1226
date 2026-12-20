@@ -8,6 +8,9 @@ import { subscribeNoteSync } from './sync';
 import type { HabitStats, UserInfo } from './types';
 
 const RecallPage = lazy(() => import('./pages/RecallPage').then((m) => ({ default: m.RecallPage })));
+const DecisionMakerPage = lazy(() =>
+  import('./pages/DecisionMakerPage').then((m) => ({ default: m.DecisionMakerPage })),
+);
 const MapPage = lazy(() => import('./pages/MapPage').then((m) => ({ default: m.MapPage })));
 const NotesPage = lazy(() => import('./pages/NotesPage').then((m) => ({ default: m.NotesPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
@@ -105,6 +108,7 @@ export function App() {
               }
             />
             <Route path="/recall" element={<RecallPage user={user} />} />
+            <Route path="/decisions" element={<DecisionMakerPage user={user} />} />
             <Route path="/map" element={<MapPage />} />
             <Route path="/notes" element={<NotesPage onNotesChanged={() => void refreshStats()} />} />
             <Route

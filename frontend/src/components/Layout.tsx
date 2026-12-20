@@ -7,6 +7,7 @@ import {
   LogOut,
   MessageSquareText,
   Moon,
+  Scale,
   Sparkles,
   Sun,
   User as UserIcon,
@@ -117,6 +118,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
   const navItems = [
     { to: '/', label: 'Capture', icon: Sparkles },
     { to: '/recall', label: 'Recall', icon: MessageSquareText },
+    { to: '/decisions', label: 'Decision Maker', icon: Scale },
     { to: '/map', label: 'Memory Map', icon: Compass },
     { to: '/notes', label: 'Notes', icon: BookOpen },
     { to: '/profile', label: 'Profile', icon: UserIcon },
@@ -128,6 +130,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
       try {
         window.sessionStorage.removeItem(`qa1226_capture_session_${user.id}`);
         window.sessionStorage.removeItem(`qa1226_recall_session_${user.id}`);
+        window.sessionStorage.removeItem(`qa1226_decision_session_${user.id}`);
       } catch {
         // ignore
       }
@@ -191,7 +194,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[13px] font-bold whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 lg:px-3 py-1.5 text-[12.5px] lg:text-[13px] font-bold whitespace-nowrap transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF2E63] ${
                     active
                       ? 'bg-white text-[#0F3D40] shadow-xs ring-1 ring-[#FF2E63]/35 dark:bg-[#19191F] dark:text-white dark:ring-[#FF2E63]/70'
                       : 'text-[#0F3D40]/75 hover:bg-white/60 hover:text-[#0F3D40] dark:text-zinc-400 dark:hover:bg-[#141418] dark:hover:text-zinc-100'

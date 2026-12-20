@@ -235,7 +235,20 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             nav_tops = page.evaluate(
                 "() => Array.from(document.querySelectorAll('header nav[aria-label=\"Primary navigation\"] a')).map(el => Math.round(el.getBoundingClientRect().top))"
             )
-            assert len(nav_tops) == 5 and len(set(nav_tops)) == 1, f"Navbar wrapped across rows: {nav_tops}"
+            assert len(nav_tops) == 6 and len(set(nav_tops)) == 1, f"Navbar wrapped across rows: {nav_tops}"
+
+            # 5a. Decision Maker tab smoke test (start -> clarifying Q&A -> advice)
+            page.get_by_role("link", name="Decision Maker").click()
+            page.get_by_role("heading", name="Decision Maker").wait_for(state="visible", timeout=5000)
+            page.get_by_test_id("decision-situation-input").fill(
+                "Someone took credit for my systems work. How would I react?"
+            )
+            page.get_by_test_id("decision-start-btn").click()
+            page.get_by_test_id("decision-clarifying-section").wait_for(state="visible", timeout=10000)
+            page.get_by_test_id("decision-answer-1").fill("A close coworker")
+            page.get_by_test_id("decision-submit-answers-btn").click()
+            page.get_by_test_id("decision-result-section").wait_for(state="visible", timeout=10000)
+            page.get_by_test_id("decision-option-card").first.wait_for(state="visible", timeout=5000)
 
             # 5b. First-person ("I" / "i" / "my") auto-tags author as profile name + pink Done pill
             page.get_by_role("link", name="Capture").click()

@@ -1,5 +1,6 @@
 import type {
   AIQueueStatus,
+  DecisionSession,
   HabitStats,
   HealthStatus,
   ManualCaptureDetails,
@@ -391,6 +392,160 @@ export const api = {
 
   clearRecallHistory(): Promise<{ cleared: number }> {
     return apiFetch('/api/recall/history', { method: 'DELETE' });
+  },
+
+  listDecisions(): Promise<{ items: DecisionSession[] }> {
+    return apiFetch('/api/decisions');
+  },
+
+  deleteDecision(sessionId: string): Promise<{ deleted: boolean }> {
+    return apiFetch(`/api/decisions/${sessionId}`, { method: 'DELETE' });
+  },
+
+  async startDecisionStream(
+    situation: string,
+    onEvent: (ev: PipelineProgressEvent) => void,
+  ): Promise<DecisionSession> {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const csrf = getCsrfToken();
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+
+    const resp = await fetch('/api/decisions/start/stream', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({ situation }),
+    });
+    if (!resp.ok) {
+      let msg = `Decision Maker failed (${resp.status})`;
+      try {
+        const errData = await resp.json();
+        if (typeof errData.detail === 'string') msg = errData.detail;
+      } catch {
+        // keep fallback
+      }
+      throw new ApiError(msg, resp.status);
+    }
+    if (!resp.body) {
+      const fallback = await apiFetch<{ session: DecisionSession }>('/api/decisions/start', {
+        method: 'POST',
+        body: JSON.stringify({ situation }),
+      });
+      return fallback.session;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalSession: DecisionSession | null = null;
+    let streamError: string | null = null;
+
+    const handleFrame = (frame: string) => {
+      const lines = frame.split(/\r?\n/);
+      const dataLines: string[] = [];
+      for (const ln of lines) {
+        if (ln.startsWith('data:')) dataLines.push(ln.slice(5).trimStart());
+      }
+      if (dataLines.length === 0) return;
+      try {
+        const ev = JSON.parse(dataLines.join('\n')) as PipelineProgressEvent;
+        onEvent(ev);
+        if (ev.session) finalSession = ev.session;
+        if (ev.error) streamError = ev.error;
+      } catch {
+        // ignore partial frames
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || '';
+        for (const frame of parts) handleFrame(frame);
+      }
+      if (done) break;
+    }
+    if (buffer.trim()) handleFrame(buffer);
+    if (streamError) throw new ApiError(streamError, 500);
+    if (!finalSession) throw new ApiError('Decision stream closed without a session.', 500);
+    return finalSession;
+  },
+
+  async completeDecisionStream(
+    sessionId: string,
+    payload: { answers: { question_id: string; answer: string }[]; skip_clarifications?: boolean },
+    onEvent: (ev: PipelineProgressEvent) => void,
+  ): Promise<DecisionSession> {
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const csrf = getCsrfToken();
+    if (csrf) headers.set('X-CSRF-Token', csrf);
+
+    const resp = await fetch(`/api/decisions/${sessionId}/complete/stream`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify({
+        answers: payload.answers,
+        skip_clarifications: Boolean(payload.skip_clarifications),
+      }),
+    });
+    if (!resp.ok) {
+      let msg = `Decision Maker failed (${resp.status})`;
+      try {
+        const errData = await resp.json();
+        if (typeof errData.detail === 'string') msg = errData.detail;
+      } catch {
+        // keep fallback
+      }
+      throw new ApiError(msg, resp.status);
+    }
+    if (!resp.body) {
+      const fallback = await apiFetch<{ session: DecisionSession }>(`/api/decisions/${sessionId}/complete`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      return fallback.session;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalSession: DecisionSession | null = null;
+    let streamError: string | null = null;
+
+    const handleFrame = (frame: string) => {
+      const lines = frame.split(/\r?\n/);
+      const dataLines: string[] = [];
+      for (const ln of lines) {
+        if (ln.startsWith('data:')) dataLines.push(ln.slice(5).trimStart());
+      }
+      if (dataLines.length === 0) return;
+      try {
+        const ev = JSON.parse(dataLines.join('\n')) as PipelineProgressEvent;
+        onEvent(ev);
+        if (ev.session) finalSession = ev.session;
+        if (ev.error) streamError = ev.error;
+      } catch {
+        // ignore partial frames
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n\r?\n/);
+        buffer = parts.pop() || '';
+        for (const frame of parts) handleFrame(frame);
+      }
+      if (done) break;
+    }
+    if (buffer.trim()) handleFrame(buffer);
+    if (streamError) throw new ApiError(streamError, 500);
+    if (!finalSession) throw new ApiError('Decision stream closed without final advice.', 500);
+    return finalSession;
   },
 
   getMap(params?: {

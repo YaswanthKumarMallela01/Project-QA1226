@@ -364,6 +364,7 @@ export interface PipelineProgressEvent {
   thinking_tail?: string;
   note?: Note;
   result?: RecallResponse;
+  session?: DecisionSession;
   about_me?: string;
   about_me_status?: 'idle' | 'processing' | 'completed' | 'failed';
   about_me_updated_at?: string | null;
@@ -371,4 +372,77 @@ export interface PipelineProgressEvent {
   about_me_model?: string | null;
   revisions?: PersonaRevision[];
   error?: string;
+}
+
+export interface DecisionMatchedNote {
+  note_id: string;
+  title: string;
+  summary?: string;
+  excerpt: string;
+  author_or_speaker?: string;
+  source_title?: string;
+  source_url?: string | null;
+  note_type?: string;
+  saved_at?: string;
+  matched_keywords?: string[];
+  signals?: Record<string, number>;
+}
+
+export interface DecisionClarifyingQuestion {
+  id: string;
+  question: string;
+  why_it_matters: string;
+  suggested_options: string[];
+}
+
+export interface DecisionUserAnswer {
+  question_id: string;
+  question: string;
+  answer: string;
+}
+
+export interface DecisionOption {
+  title: string;
+  action: string;
+  trade_off: string;
+  is_best: boolean;
+}
+
+export interface DecisionCitation {
+  note_id: string;
+  title: string;
+  author_or_speaker?: string;
+  source_title?: string;
+  source_url?: string | null;
+  saved_at?: string;
+  how_it_applies: string;
+}
+
+export interface DecisionFinalResponse {
+  likely_reaction: string;
+  why_based_on_you: string;
+  recommended_options: DecisionOption[];
+  watch_out_for: string;
+  next_step: string;
+  citations: DecisionCitation[];
+  llm_degraded?: boolean;
+}
+
+export interface DecisionSession {
+  id: string;
+  situation: string;
+  status: 'clarifying' | 'completed';
+  about_me_used: boolean;
+  about_me_chars: number;
+  matched_notes: DecisionMatchedNote[];
+  clarifying_questions: DecisionClarifyingQuestion[];
+  user_answers: DecisionUserAnswer[];
+  final_response?: DecisionFinalResponse | null;
+  model_used?: string | null;
+  reasoning_summary?: string;
+  llm_degraded?: boolean;
+  created_at: string;
+  created_at_local: string;
+  updated_at: string;
+  updated_at_local: string;
 }

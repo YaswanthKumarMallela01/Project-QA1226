@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import get_settings
 from app.db import check_db_health
 from app.logging_config import configure_logging, log_event
-from app.routers import auth, digest, health, map as map_router, notes, profile, recall
+from app.routers import auth, decisions, digest, health, map as map_router, notes, profile, recall
 from app.services.persona import persona_bus
 from app.services.scheduler import (
     shutdown_backup_if_stale,
@@ -73,6 +73,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(notes.router)
     app.include_router(recall.router)
+    app.include_router(decisions.router)
     app.include_router(map_router.router)
     app.include_router(profile.router)
     app.include_router(digest.router)

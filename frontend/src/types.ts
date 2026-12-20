@@ -33,6 +33,8 @@ export interface Note {
   author_or_speaker?: string | null;
   source_title?: string | null;
   source_type?: string | null;
+  source_url?: string | null;
+  persona_status?: 'pending' | 'approved' | 'skipped';
   topics: string[];
   tags: string[];
   importance?: number | null;
@@ -62,6 +64,14 @@ export interface RecallAnalyticsItem {
   title: string;
   note_count: number;
   note_ids: string[];
+  author_or_speaker?: string | null;
+  source_title?: string | null;
+  source_url?: string | null;
+  note_type?: string | null;
+  summary?: string | null;
+  saved_at?: string | null;
+  topics?: string[];
+  importance?: number | null;
 }
 
 export interface RecallAnalyticsSummary {
@@ -81,6 +91,7 @@ export interface RecallMatch {
   short_summary: string;
   author_or_speaker: string;
   source_title: string;
+  source_url?: string | null;
   note_type: string;
   saved_at: string;
   edited_at?: string | null;
@@ -134,6 +145,7 @@ export interface ManualCaptureDetails {
   author_or_speaker?: string;
   source_title?: string;
   source_type?: string;
+  source_url?: string;
   topics?: string[];
   importance?: number;
 }
@@ -141,10 +153,43 @@ export interface ManualCaptureDetails {
 export interface ConnectedNoteSummary {
   id: string;
   title: string;
+  summary?: string;
   excerpt: string;
+  note_type?: string;
   author_or_speaker?: string | null;
   source_title?: string | null;
+  source_url?: string | null;
+  topics?: string[];
+  importance?: number | null;
+  is_pinned?: boolean;
   created_at_local: string;
+}
+
+export interface AuthorGroupNote {
+  id: string;
+  title: string;
+  summary?: string;
+  raw_text: string;
+  excerpt: string;
+  note_type: string;
+  author_or_speaker?: string | null;
+  source_title?: string | null;
+  source_type?: string | null;
+  source_url?: string | null;
+  topics: string[];
+  importance?: number | null;
+  is_pinned: boolean;
+  created_at_local: string;
+  updated_at_local?: string | null;
+}
+
+export interface AuthorGroup {
+  author: string;
+  is_unattributed: boolean;
+  note_count: number;
+  sources: string[];
+  topics: string[];
+  notes: AuthorGroupNote[];
 }
 
 export type MapViewMode = 'clustered' | 'topics' | 'network';
@@ -164,6 +209,7 @@ export interface MapNode {
   author_or_speaker?: string | null;
   source_title?: string | null;
   source_type?: string | null;
+  source_url?: string | null;
   topics?: string[];
   created_at_local?: string;
   updated_at_local?: string | null;
@@ -188,6 +234,7 @@ export interface MapLink {
 export interface MapResponse {
   nodes: MapNode[];
   links: MapLink[];
+  author_groups?: AuthorGroup[];
   stats: {
     total_active_notes: number;
     filtered_notes: number;
@@ -240,6 +287,19 @@ export interface PersonaRevision {
   created_at_local?: string | null;
 }
 
+export interface PendingPersonaNote {
+  id: string;
+  title: string;
+  summary: string;
+  excerpt: string;
+  note_type: string;
+  author_or_speaker?: string | null;
+  source_title?: string | null;
+  source_url?: string | null;
+  created_at: string;
+  created_at_local?: string | null;
+}
+
 export interface ProfilePayload {
   email: string;
   name: string;
@@ -249,6 +309,8 @@ export interface ProfilePayload {
   about_me_error?: string | null;
   about_me_model?: string | null;
   about_me_updating: boolean;
+  pending_persona_notes?: PendingPersonaNote[];
+  pending_persona_count?: number;
   persona_revisions: PersonaRevision[];
   social_links: SocialLink[];
   timezone: string;
@@ -261,6 +323,7 @@ export interface PersonaStatusPayload {
   about_me_model?: string | null;
   about_me_error?: string | null;
   has_about_me: boolean;
+  pending_count?: number;
 }
 
 export interface HealthStatus {

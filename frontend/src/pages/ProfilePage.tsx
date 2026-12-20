@@ -20,6 +20,7 @@ import {
 } from '../components/PipelineInspector';
 import type {
   ConsoleTraceEntry,
+  PendingPersonaNote,
   PersonaRevision,
   PipelineProgressEvent,
   PipelineTelemetry,
@@ -66,6 +67,8 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
   const [aboutMeUpdatedAt, setAboutMeUpdatedAt] = useState<string | null>(null);
   const [aboutMeModel, setAboutMeModel] = useState<string | null>(null);
   const [aboutMeError, setAboutMeError] = useState<string | null>(null);
+  const [pendingNotes, setPendingNotes] = useState<PendingPersonaNote[]>([]);
+  const [actingNoteId, setActingNoteId] = useState<string | null>(null);
   const [revisions, setRevisions] = useState<PersonaRevision[]>([]);
   const [showRevisions, setShowRevisions] = useState(false);
 
@@ -97,6 +100,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
     setAboutMeUpdatedAt(res.about_me_updated_at || null);
     setAboutMeModel(res.about_me_model || null);
     setAboutMeError(res.about_me_error || null);
+    setPendingNotes(res.pending_persona_notes || []);
     setRevisions(res.persona_revisions || []);
     setSocialLinks(res.social_links || []);
     setUpdating(Boolean(res.about_me_updating));
@@ -279,6 +283,50 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
     };
   }, [applyProfileData, telemetry.elapsedMs, updating]);
 
+  const handleApprovePending = async (noteId: string) => {
+    setActingNoteId(noteId);
+    setError(null);
+    setMessage(null);
+    try {
+      await api.approvePersonaNote(noteId);
+      setPendingNotes((prev) => prev.filter((n) => n.id !== noteId));
+      setUpdating(true);
+      setAboutMeError(null);
+      setStreamText('');
+      setThinkingTail('');
+      setStageStates({
+        'Loading baseline': { status: 'in_progress', detail: 'Loading baseline & approved memory...' },
+        'Analyzing memory': { status: 'waiting', detail: 'Separating personal reflections from quoted sources.' },
+        'Synthesizing persona': { status: 'waiting', detail: 'Writing first-person About Me via local Gemma 4.' },
+        'Saving portrait': { status: 'waiting', detail: 'Saving portrait & immutable snapshot.' },
+      });
+      runStartMsRef.current = Date.now();
+      setLiveStopwatchMs(0);
+      window.dispatchEvent(new Event('qa1226:persona-activity'));
+      attachPersonaStream(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to approve note for About Me.');
+    } finally {
+      setActingNoteId(null);
+    }
+  };
+
+  const handleSkipPending = async (noteId: string) => {
+    setActingNoteId(noteId);
+    setError(null);
+    setMessage(null);
+    try {
+      await api.skipPersonaNote(noteId);
+      setPendingNotes((prev) => prev.filter((n) => n.id !== noteId));
+      setMessage('Skipped note — it will not be included in About Me.');
+      window.dispatchEvent(new Event('qa1226:persona-activity'));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to skip note.');
+    } finally {
+      setActingNoteId(null);
+    }
+  };
+
   const handleRebuildPersona = async () => {
     setError(null);
     setMessage(null);
@@ -381,7 +429,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
                   Profile &amp; Living Persona
                 </h1>
                 <p className="text-xs text-[#0F3D40]/75 dark:text-zinc-400">
-                  Your display name tags first-person notes (&ldquo;I / my&rdquo;), while Gemma 4 keeps About Me evolving automatically.
+                  Approve or skip newly captured notes below to evolve your first-person &ldquo;I / my&rdquo; About Me portrait.
                 </p>
               </div>
             </div>
@@ -455,11 +503,66 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
               </p>
             )}
 
+            {pendingNotes.length > 0 && (
+              <div
+                data-testid="profile-pending-approvals"
+                className="rounded-2xl border border-[#FF2E63]/35 bg-[#FF2E63]/5 dark:bg-[#140A0E] p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#0F3D40] dark:text-zinc-100">
+                    Pending About Me Approvals ({pendingNotes.length})
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF2E63]">
+                    Review each note
+                  </span>
+                </div>
+                <ul className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {pendingNotes.map((pn) => (
+                    <li
+                      key={pn.id}
+                      className="rounded-xl border border-[#A6E3E9]/80 dark:border-zinc-800 bg-white dark:bg-[#0B0B0E] p-3 text-xs space-y-2"
+                    >
+                      <div>
+                        <div className="font-bold text-[#0F3D40] dark:text-zinc-100">{pn.title}</div>
+                        <p className="mt-0.5 text-[11px] text-[#0F3D40]/70 dark:text-zinc-400 line-clamp-2">
+                          {pn.summary || pn.excerpt}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-mono text-[#0F3D40]/55 dark:text-zinc-500">
+                          {pn.created_at_local || pn.created_at}
+                          {pn.author_or_speaker ? ` · ${pn.author_or_speaker}` : ''}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={actingNoteId === pn.id || updating}
+                            onClick={() => void handleApprovePending(pn.id)}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#FF2E63] px-2.5 text-[11px] font-bold text-white hover:bg-[#e02454] transition disabled:opacity-50"
+                          >
+                            Update About Me
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actingNoteId === pn.id}
+                            onClick={() => void handleSkipPending(pn.id)}
+                            className="inline-flex h-7 items-center rounded-lg border border-[#A6E3E9] dark:border-zinc-700 bg-white dark:bg-[#141418] px-2.5 text-[11px] font-bold text-[#0F3D40] dark:text-zinc-200 hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition disabled:opacity-50"
+                          >
+                            Skip
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#A6E3E9]/50 dark:border-zinc-800 text-[11px] text-[#0F3D40]/65 dark:text-zinc-500">
               <span>
                 {aboutMeUpdatedAt
                   ? `Last evolved ${new Date(aboutMeUpdatedAt).toLocaleString()}`
-                  : 'Updated automatically after each memory capture'}
+                  : 'Approve a newly captured note to craft your first-person About Me'}
               </span>
               {revisions.length > 0 && (
                 <button

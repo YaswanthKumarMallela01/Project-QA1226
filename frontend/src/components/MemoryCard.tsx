@@ -1,4 +1,4 @@
-import { BookOpen, Clock, Edit3, Pin, RefreshCw, Sparkles, UserCheck } from 'lucide-react';
+import { BookOpen, Clock, Edit3, ExternalLink, Pin, RefreshCw, Sparkles, UserCheck } from 'lucide-react';
 import { RichText } from './RichText';
 import type { Note } from '../types';
 
@@ -87,9 +87,21 @@ export function MemoryCard({ note, onEdit, onRetryEnrichment }: MemoryCardProps)
               <BookOpen className="h-3.5 w-3.5 text-[#71C9CE] dark:text-zinc-400" />
               Source
             </dt>
-            <dd className="mt-1 font-bold text-[#0F3D40] dark:text-zinc-100 truncate" title={note.source_title || 'Not mentioned'}>
-              {note.source_title || 'Not mentioned'}
+            <dd className="mt-1 font-bold text-[#0F3D40] dark:text-zinc-100 truncate" title={note.source_title || note.source_url || 'Not mentioned'}>
+              {note.source_title || (note.source_url ? 'Source link' : 'Not mentioned')}
             </dd>
+            {note.source_url && (
+              <a
+                href={note.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-1 inline-flex max-w-full items-center gap-1 text-[11px] font-bold text-[#FF2E63] hover:underline truncate"
+                title={note.source_url}
+              >
+                <ExternalLink className="h-3 w-3 shrink-0" />
+                <span className="truncate">{note.source_url.replace(/^https?:\/\//i, '')}</span>
+              </a>
+            )}
           </div>
           <div className="rounded-2xl bg-[#CBF1F5]/45 px-3.5 py-2.5 border border-[#A6E3E9]/70 dark:bg-[#111115] dark:border-zinc-800">
             <dt className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#0F3D40]/65 dark:text-zinc-400">

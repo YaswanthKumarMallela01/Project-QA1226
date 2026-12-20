@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CalendarClock,
   Compass,
+  ExternalLink,
   Focus,
   Layers,
   Maximize2,
   Minus,
   Pause,
+  Pin,
   Play,
   Plus,
   RotateCcw,
   Search,
   Sparkles,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -105,6 +109,7 @@ export function MapPage() {
   const [topicFilter, setTopicFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [displayMode, setDisplayMode] = useState<'authors' | 'graph'>('authors');
   const [viewMode, setViewMode] = useState<MapViewMode>('clustered');
   const [includeTopicHubs, setIncludeTopicHubs] = useState(false);
   const [densityCap, setDensityCap] = useState<number>(32);
@@ -167,6 +172,7 @@ export function MapPage() {
   }, [isPlayingGrowth, timelineDates.length]);
 
   useEffect(() => {
+    if (displayMode !== 'graph') return;
     const el = containerRef.current;
     if (!el) return;
     const obs = new ResizeObserver((entries) => {
@@ -178,9 +184,10 @@ export function MapPage() {
     });
     obs.observe(el);
     return () => obs.disconnect();
-  }, []);
+  }, [displayMode]);
 
   useEffect(() => {
+    if (displayMode !== 'graph') return;
     const fg = fgRef.current;
     if (!fg || !data) return;
     const linkForce = fg.d3Force('link') as { distance?: (fn: (l: MapLink) => number) => void } | undefined;
@@ -194,7 +201,7 @@ export function MapPage() {
     // Register elliptical pill collision avoidance so node labels never overlap
     (fg.d3Force as (name: string, fn: unknown) => void)('collide', createPillCollideForce());
     fg.d3ReheatSimulation();
-  }, [data]);
+  }, [data, displayMode]);
 
   const fitViewSafely = useCallback(() => {
     if (suppressAutoFitRef.current) {
@@ -236,6 +243,65 @@ export function MapPage() {
   }, []);
 
   const activeFocusId = hoveredNode?.id || selected?.id || null;
+
+  // CRITICAL (Issue #10): Memoize graphData strictly on `data` so hovering/selecting NEVER resets ForceGraph2D physics
+  const graphData = useMemo(() => {
+    if (!data) return { nodes: [] as MapNode[], links: [] as MapLink[] };
+    const authorOrder = new Map<string, number>();
+    let idx = 0;
+    for (const n of data.nodes) {
+      const aKey = (n.author_or_speaker || (n.kind === 'author' ? n.label : '') || 'unattributed').toLowerCase();
+      if (!authorOrder.has(aKey)) {
+        authorOrder.set(aKey, idx++);
+      }
+    }
+    const cols = Math.max(1, Math.min(4, authorOrder.size));
+    const clonedNodes = data.nodes.map((n, i) => {
+      const aKey = (n.author_or_speaker || (n.kind === 'author' ? n.label : '') || 'unattributed').toLowerCase();
+      const col = (authorOrder.get(aKey) ?? 0) % cols;
+      const row = Math.floor((authorOrder.get(aKey) ?? 0) / cols);
+      const jitterX = ((i * 53) % 120) - 60;
+      const jitterY = ((i * 37) % 120) - 60;
+      return {
+        ...n,
+        x: (col - (cols - 1) / 2) * 320 + jitterX,
+        y: row * 240 + jitterY,
+      };
+    });
+    const clonedLinks = data.links.map((l) => ({
+      source: linkEndpointId(l.source),
+      target: linkEndpointId(l.target),
+      relation: l.relation,
+      label: l.label,
+    }));
+    return { nodes: clonedNodes, links: clonedLinks };
+  }, [data]);
+
+  const filteredAuthorGroups = useMemo(() => {
+    const groups = data?.author_groups || [];
+    const q = nodeSearch.trim().toLowerCase();
+    if (!q) return groups;
+    return groups
+      .map((g) => {
+        if (g.author.toLowerCase().includes(q)) return g;
+        const matchedNotes = g.notes.filter((n) =>
+          [
+            n.title,
+            n.summary || '',
+            n.raw_text,
+            n.source_title || '',
+            n.author_or_speaker || '',
+            ...(n.topics || []),
+          ]
+            .join(' ')
+            .toLowerCase()
+            .includes(q),
+        );
+        if (matchedNotes.length === 0) return null;
+        return { ...g, note_count: matchedNotes.length, notes: matchedNotes };
+      })
+      .filter((g): g is NonNullable<typeof g> => g !== null);
+  }, [data?.author_groups, nodeSearch]);
 
   const neighborsById = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -292,11 +358,15 @@ export function MapPage() {
 
   const jumpToNode = (node: MapNode) => {
     suppressAutoFitRef.current = true;
-    setSelected(node);
-    const fg = fgRef.current;
-    if (fg && typeof node.x === 'number' && typeof node.y === 'number') {
-      fg.centerAt(node.x, node.y, 350);
-      fg.zoom(1.25, 350);
+    // Also resolve cloned node coordinates inside graphData when canvas is active
+    const targetNode = graphData.nodes.find((gn) => gn.id === node.id) || node;
+    setSelected(targetNode);
+    if (displayMode === 'graph') {
+      const fg = fgRef.current;
+      if (fg && typeof targetNode.x === 'number' && typeof targetNode.y === 'number') {
+        fg.centerAt(targetNode.x, targetNode.y, 350);
+        fg.zoom(1.25, 350);
+      }
     }
   };
 
@@ -530,6 +600,19 @@ export function MapPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#A6E3E9]/70 bg-[#CBF1F5]/45 dark:border-zinc-800 dark:bg-[#09090B] px-3.5 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-1.5 font-bold">
             <span className="text-[#0F3D40]/70 dark:text-zinc-400 mr-1">Layout:</span>
+            <button
+              type="button"
+              data-testid="layout-by-author"
+              onClick={() => setDisplayMode('authors')}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1 transition ${
+                displayMode === 'authors'
+                  ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/40 dark:bg-[#18181D] dark:text-zinc-100 dark:ring-[#FF2E63]/70'
+                  : 'bg-white/60 text-[#0F3D40]/75 hover:bg-white dark:bg-[#111115] dark:text-zinc-400 dark:hover:bg-[#18181D] dark:hover:text-zinc-200'
+              }`}
+            >
+              {displayMode === 'authors' && <span className="h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />}
+              By Author
+            </button>
             {(
               [
                 { id: 'clustered', label: 'Smart Overview' },
@@ -540,14 +623,19 @@ export function MapPage() {
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setViewMode(opt.id)}
+                onClick={() => {
+                  setDisplayMode('graph');
+                  setViewMode(opt.id);
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1 transition ${
-                  viewMode === opt.id
+                  displayMode === 'graph' && viewMode === opt.id
                     ? 'bg-white text-[#0F3D40] shadow-2xs ring-1 ring-[#FF2E63]/40 dark:bg-[#18181D] dark:text-zinc-100 dark:ring-[#FF2E63]/70'
                     : 'bg-white/60 text-[#0F3D40]/75 hover:bg-white dark:bg-[#111115] dark:text-zinc-400 dark:hover:bg-[#18181D] dark:hover:text-zinc-200'
                 }`}
               >
-                {viewMode === opt.id && <span className="h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />}
+                {displayMode === 'graph' && viewMode === opt.id && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />
+                )}
                 {opt.label}
               </button>
             ))}
@@ -778,7 +866,187 @@ export function MapPage() {
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+        {displayMode === 'authors' ? (
+          <div className="lg:col-span-8 space-y-4" data-testid="memory-map-authors-view">
+            {data?.facets.authors && data.facets.authors.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAuthorFilter('')}
+                  className={`rounded-full px-3 py-1 text-xs font-bold border transition ${
+                    !authorFilter
+                      ? 'bg-[#FF2E63] border-[#FF2E63] text-white'
+                      : 'bg-white dark:bg-[#0D0D10] border-[#A6E3E9] dark:border-zinc-800 text-[#0F3D40] dark:text-zinc-300 hover:border-[#FF2E63]/50'
+                  }`}
+                >
+                  All Authors ({data.stats.total_active_notes})
+                </button>
+                {data.facets.authors.map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => setAuthorFilter(authorFilter === a ? '' : a)}
+                    className={`rounded-full px-3 py-1 text-xs font-bold border transition ${
+                      authorFilter === a
+                        ? 'bg-[#FF2E63] border-[#FF2E63] text-white'
+                        : 'bg-white dark:bg-[#0D0D10] border-[#A6E3E9] dark:border-zinc-800 text-[#0F3D40] dark:text-zinc-300 hover:border-[#FF2E63]/50'
+                    }`}
+                  >
+                    {a}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {loading && !data ? (
+              <div className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-10 text-center text-sm font-semibold">
+                Loading memories by author...
+              </div>
+            ) : filteredAuthorGroups.length === 0 ? (
+              <div className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-10 text-center space-y-2">
+                <Sparkles className="h-7 w-7 text-[#FF2E63] mx-auto" />
+                <h2 className="text-base font-extrabold">No matching memories found</h2>
+                <p className="text-xs text-[#0F3D40]/75 dark:text-zinc-400">
+                  Capture a note or clear your filters to browse your vault organized by author.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredAuthorGroups.map((group) => (
+                  <section
+                    key={group.author}
+                    data-testid="author-group-card"
+                    className="surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-5 space-y-3.5 shadow-[0_10px_28px_-16px_rgba(15,61,64,0.16)] dark:shadow-none"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#A6E3E9]/60 dark:border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelected({
+                            id: `author:${group.author.toLowerCase()}`,
+                            kind: 'author',
+                            label: group.author,
+                            val: 6,
+                            scope_type: group.is_unattributed ? undefined : 'author',
+                            scope_value: group.is_unattributed ? undefined : group.author,
+                            note_count: group.note_count,
+                            connected_notes: group.notes.map((n) => ({
+                              id: n.id,
+                              title: n.title,
+                              summary: n.summary,
+                              excerpt: n.excerpt,
+                              note_type: n.note_type,
+                              author_or_speaker: n.author_or_speaker,
+                              source_title: n.source_title,
+                              source_url: n.source_url,
+                              topics: n.topics,
+                              importance: n.importance,
+                              is_pinned: n.is_pinned,
+                              created_at_local: n.created_at_local,
+                            })),
+                          })
+                        }
+                        className="inline-flex items-center gap-2 text-left group"
+                      >
+                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#FF2E63]/12 text-[#FF2E63]">
+                          <UserCheck className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <h2 className="text-base font-extrabold text-[#0F3D40] dark:text-zinc-100 group-hover:text-[#FF2E63] transition">
+                            {group.author}
+                          </h2>
+                          <div className="text-[11px] font-semibold text-[#0F3D40]/65 dark:text-zinc-400">
+                            {group.note_count} {group.note_count === 1 ? 'memory' : 'memories'}
+                            {group.sources.length > 0 ? ` · ${group.sources.slice(0, 2).join(', ')}` : ''}
+                          </div>
+                        </div>
+                      </button>
+
+                      {!group.is_unattributed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const sp = new URLSearchParams({
+                              scope_type: 'author',
+                              scope_value: group.author,
+                              label: group.author,
+                            });
+                            navigate(`/recall?${sp.toString()}`);
+                          }}
+                          className="rounded-xl border border-[#FF2E63]/35 bg-[#FF2E63]/10 px-3 py-1.5 text-xs font-bold text-[#FF2E63] hover:bg-[#FF2E63] hover:text-white transition"
+                        >
+                          Ask Recall ({group.note_count})
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {group.notes.map((n) => {
+                        const isPicked = selected?.note_id === n.id;
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() =>
+                              setSelected({
+                                id: `note:${n.id}`,
+                                kind: 'note',
+                                label: n.title,
+                                val: 6,
+                                note_id: n.id,
+                                scope_type: 'note',
+                                scope_value: n.id,
+                                is_pinned: n.is_pinned,
+                                importance: n.importance,
+                                raw_text: n.raw_text,
+                                summary: n.summary,
+                                author_or_speaker: n.author_or_speaker,
+                                source_title: n.source_title,
+                                source_type: n.source_type,
+                                source_url: n.source_url,
+                                topics: n.topics,
+                                created_at_local: n.created_at_local,
+                                updated_at_local: n.updated_at_local,
+                              })
+                            }
+                            className={`text-left rounded-2xl border p-3.5 space-y-2 transition ${
+                              isPicked
+                                ? 'border-[#FF2E63] bg-[#FF2E63]/6 dark:bg-[#190B10]'
+                                : 'border-[#A6E3E9]/80 bg-[#E3FDFD]/60 dark:border-zinc-800 dark:bg-[#0B0B0F] hover:border-[#FF2E63]/55'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-sm font-extrabold text-[#0F3D40] dark:text-zinc-100 leading-snug line-clamp-2">
+                                {n.title}
+                              </span>
+                              {n.is_pinned && <Pin className="h-3.5 w-3.5 shrink-0 text-[#FF2E63] mt-0.5" />}
+                            </div>
+                            <p className="text-xs text-[#0F3D40]/80 dark:text-zinc-300 line-clamp-2">
+                              {n.summary || n.excerpt}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-semibold text-[#0F3D40]/65 dark:text-zinc-400">
+                              <span className="rounded-md bg-white/85 dark:bg-[#18181D] border border-[#A6E3E9]/70 dark:border-zinc-700 px-1.5 py-0.5 text-[10px] uppercase">
+                                {n.note_type}
+                              </span>
+                              {n.source_title && (
+                                <span className="inline-flex items-center gap-1 truncate max-w-[170px]">
+                                  <BookOpen className="h-3 w-3 text-[#71C9CE] shrink-0" />
+                                  <span className="truncate">{n.source_title}</span>
+                                </span>
+                              )}
+                              <span className="ml-auto text-[10px] font-mono">{n.created_at_local.slice(0, 10)}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
         <div
           ref={containerRef}
           className="relative lg:col-span-8 overflow-hidden rounded-3xl border border-[#A6E3E9] bg-white/85 dark:border-zinc-800 dark:bg-black shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none min-h-[460px]"
@@ -881,18 +1149,20 @@ export function MapPage() {
               ref={fgRef}
               width={size.width}
               height={size.height}
-              graphData={{ nodes: data.nodes, links: data.links }}
+              graphData={graphData}
               nodeId="id"
               minZoom={0.35}
               maxZoom={2.5}
-              d3VelocityDecay={0.28}
+              d3VelocityDecay={0.42}
+              warmupTicks={100}
+              enableNodeDrag={false}
               nodeCanvasObjectMode={() => 'replace'}
               nodeCanvasObject={(node, ctx, globalScale) => drawNode(node as MapNode, ctx, globalScale)}
               nodePointerAreaPaint={(node, color, ctx) => {
                 const n = node as MapNode;
                 ctx.fillStyle = color;
                 ctx.beginPath();
-                ctx.arc(n.x ?? 0, n.y ?? 0, 18, 0, 2 * Math.PI, false);
+                ctx.arc(n.x ?? 0, n.y ?? 0, 22, 0, 2 * Math.PI, false);
                 ctx.fill();
               }}
               linkColor={(lnk) => {
@@ -913,11 +1183,18 @@ export function MapPage() {
               }}
               onNodeHover={(node) => setHoveredNode((node as MapNode) || null)}
               onNodeClick={(node) => setSelected(node as MapNode)}
-              cooldownTicks={140}
-              onEngineStop={fitViewSafely}
+              cooldownTicks={60}
+              onEngineStop={() => {
+                for (const gn of graphData.nodes) {
+                  (gn as MapNode & { fx?: number; fy?: number }).fx = gn.x;
+                  (gn as MapNode & { fx?: number; fy?: number }).fy = gn.y;
+                }
+                fitViewSafely();
+              }}
             />
           )}
         </div>
+        )}
 
         <aside className="surface-card lg:col-span-4 flex flex-col justify-between rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-5 shadow-[0_14px_34px_-16px_rgba(15,61,64,0.18)] dark:shadow-none min-h-[460px] max-h-[640px] overflow-y-auto">
           {!selected ? (
@@ -1016,6 +1293,19 @@ export function MapPage() {
                     {selected.source_title && (
                       <p>
                         <span className="font-bold">Source:</span> {selected.source_title}
+                      </p>
+                    )}
+                    {selected.source_url && (
+                      <p>
+                        <a
+                          href={selected.source_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-bold text-[#FF2E63] hover:underline"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Open source link
+                        </a>
                       </p>
                     )}
                     {selected.created_at_local && (

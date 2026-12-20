@@ -87,7 +87,10 @@ function detectFirstPersonSignal(rawText: string): boolean {
   const hasExplicitOtherAttribution =
     /(?:^|\n)\s*[—–-]\s*[A-Za-z]/.test(rawText) ||
     /\b(?:speaker|author)\s*:\s*\S+/i.test(rawText) ||
-    /\b(?:quote\s+by|by|from)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*/.test(rawText);
+    /\b(?:quote\s+by|by|from)\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*/.test(rawText) ||
+    /\blisten(?:ed|ing)?\s+to\s+(?:the\s+|a\s+)?[A-Z][A-Za-z0-9'&\s-]{1,45}\b(?:podcast|show|talk|episode|interview)\b/i.test(rawText) ||
+    /\bguest(?:,?\s+whose\s+name\s+is|\s+named|\s+is|\s*:\s*)\s+[A-Z][a-z]+/i.test(rawText) ||
+    /\b(?:this\s+is\s+the\s+)?(?:video|podcast|episode)\s+link\b/i.test(rawText);
 
   if (hasExplicitOtherAttribution) return false;
 
@@ -110,6 +113,7 @@ interface CaptureSessionState {
   manualTitle: string;
   manualSource: string;
   manualSourceType: string;
+  manualSourceUrl: string;
   manualNoteType: string;
   manualTopics: string;
   manualImportance: string;
@@ -168,6 +172,9 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
   const [manualSourceType, setManualSourceType] = useState<string>(
     initialSession.manualSourceType || '',
   );
+  const [manualSourceUrl, setManualSourceUrl] = useState<string>(
+    initialSession.manualSourceUrl || '',
+  );
   const [manualNoteType, setManualNoteType] = useState<string>(initialSession.manualNoteType || '');
   const [manualTopics, setManualTopics] = useState<string>(initialSession.manualTopics || '');
   const [manualImportance, setManualImportance] = useState<string>(
@@ -205,6 +212,50 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     initialSession.activeNoteId || null,
   );
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [personaActionBusyId, setPersonaActionBusyId] = useState<string | null>(null);
+  const [personaActionMessage, setPersonaActionMessage] = useState<Record<string, string>>({});
+
+  const handleApprovePersona = async (note: Note) => {
+    setPersonaActionBusyId(note.id);
+    try {
+      await api.approvePersonaNote(note.id);
+      upsertSessionNote({ ...note, persona_status: 'approved' });
+      setPersonaActionMessage((prev) => ({
+        ...prev,
+        [note.id]: 'Queued — Gemma 4 is updating your About Me in Profile.',
+      }));
+      window.dispatchEvent(new Event('qa1226:persona-activity'));
+      broadcastNoteSync('persona_updated', note.id);
+    } catch (err) {
+      setPersonaActionMessage((prev) => ({
+        ...prev,
+        [note.id]: err instanceof ApiError ? err.message : 'Unable to start About Me update.',
+      }));
+    } finally {
+      setPersonaActionBusyId(null);
+    }
+  };
+
+  const handleSkipPersona = async (note: Note) => {
+    setPersonaActionBusyId(note.id);
+    try {
+      await api.skipPersonaNote(note.id);
+      upsertSessionNote({ ...note, persona_status: 'skipped' });
+      setPersonaActionMessage((prev) => ({
+        ...prev,
+        [note.id]: 'Skipped for About Me.',
+      }));
+      window.dispatchEvent(new Event('qa1226:persona-activity'));
+      broadcastNoteSync('persona_updated', note.id);
+    } catch (err) {
+      setPersonaActionMessage((prev) => ({
+        ...prev,
+        [note.id]: err instanceof ApiError ? err.message : 'Unable to skip note.',
+      }));
+    } finally {
+      setPersonaActionBusyId(null);
+    }
+  };
 
   const firstPersonDetected = useMemo(() => detectFirstPersonSignal(text), [text]);
   const ownerName = (user.name || '').trim();
@@ -231,6 +282,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
         manualTitle,
         manualSource,
         manualSourceType,
+        manualSourceUrl,
         manualNoteType,
         manualTopics,
         manualImportance,
@@ -256,6 +308,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     manualTitle,
     manualSource,
     manualSourceType,
+    manualSourceUrl,
     manualNoteType,
     manualTopics,
     manualImportance,
@@ -452,6 +505,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     setManualTitle('');
     setManualSource('');
     setManualSourceType('');
+    setManualSourceUrl('');
     setManualNoteType('');
     setManualTopics('');
     setManualImportance('');
@@ -467,6 +521,7 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
     if (resolvedAuthor) out.author_or_speaker = resolvedAuthor;
     if (manualSource.trim()) out.source_title = manualSource.trim();
     if (manualSourceType.trim()) out.source_type = manualSourceType.trim();
+    if (manualSourceUrl.trim()) out.source_url = manualSourceUrl.trim();
     if (manualNoteType.trim()) out.note_type = manualNoteType.trim();
     const parsedTopics = manualTopics
       .split(',')
@@ -964,6 +1019,20 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
                   </div>
 
                   <div>
+                    <label className="block text-xs font-bold mb-1" htmlFor="manual-source-url">
+                      Source link (optional URL)
+                    </label>
+                    <input
+                      id="manual-source-url"
+                      type="url"
+                      value={manualSourceUrl}
+                      onChange={(e) => setManualSourceUrl(e.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className={fieldClass}
+                    />
+                  </div>
+
+                  <div>
                     <label className="block text-xs font-bold mb-1" htmlFor="manual-topics">
                       Topics (comma separated)
                     </label>
@@ -1103,12 +1172,48 @@ export function CapturePage({ user, onNoteSaved, onUserUpdated }: CapturePagePro
             }`}
           >
             {sessionNotes.map((note) => (
-              <MemoryCard
-                key={note.id}
-                note={note}
-                onEdit={(n) => setEditingNoteId(n.id)}
-                onRetryEnrichment={(n) => void handleRetryEnrichment(n)}
-              />
+              <div key={note.id} className="space-y-2.5 flex flex-col">
+                <MemoryCard
+                  note={note}
+                  onEdit={(n) => setEditingNoteId(n.id)}
+                  onRetryEnrichment={(n) => void handleRetryEnrichment(n)}
+                />
+                {note.enrichment_status === 'completed' && note.persona_status === 'pending' && (
+                  <div
+                    data-testid="persona-approval-bar"
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#FF2E63]/35 bg-[#FF2E63]/6 dark:bg-[#140A0E] px-4 py-2.5 text-xs"
+                  >
+                    <span className="font-semibold text-[#0F3D40] dark:text-zinc-200 flex items-center gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 text-[#FF2E63]" />
+                      Include this note in your first-person &ldquo;About Me&rdquo;?
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={personaActionBusyId === note.id}
+                        onClick={() => void handleApprovePersona(note)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#FF2E63] px-3.5 text-xs font-bold text-white hover:bg-[#e02454] transition disabled:opacity-50"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        Update About Me
+                      </button>
+                      <button
+                        type="button"
+                        disabled={personaActionBusyId === note.id}
+                        onClick={() => void handleSkipPersona(note)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[#A6E3E9] dark:border-zinc-700 bg-white dark:bg-[#141418] px-3 text-xs font-bold text-[#0F3D40] dark:text-zinc-200 hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition disabled:opacity-50"
+                      >
+                        Skip
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {personaActionMessage[note.id] && (
+                  <p className="px-2 text-[11px] font-semibold text-[#0F3D40]/75 dark:text-zinc-400">
+                    {personaActionMessage[note.id]}
+                  </p>
+                )}
+              </div>
             ))}
           </div>
         </section>

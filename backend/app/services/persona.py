@@ -172,6 +172,35 @@ def list_persona_revisions(db: Session, user_id: uuid.UUID, tz_name: str, limit:
     ]
 
 
+def list_pending_persona_notes(db: Session, user_id: uuid.UUID, tz_name: str, limit: int = 20) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(Note)
+        .where(
+            Note.user_id == user_id,
+            Note.deleted_at.is_(None),
+            Note.enrichment_status == "completed",
+            Note.persona_status == "pending",
+        )
+        .order_by(Note.created_at.desc())
+        .limit(limit)
+    ).scalars().all()
+    return [
+        {
+            "id": str(n.id),
+            "title": n.title or (n.raw_text[:52] + ("..." if len(n.raw_text) > 52 else "")),
+            "summary": n.summary or "",
+            "excerpt": n.raw_text[:180] + ("..." if len(n.raw_text) > 180 else ""),
+            "note_type": n.note_type or "thought",
+            "author_or_speaker": n.author_or_speaker,
+            "source_title": n.source_title,
+            "source_url": n.source_url,
+            "created_at": n.created_at.isoformat(),
+            "created_at_local": _format_local_dt(n.created_at, tz_name),
+        }
+        for n in rows
+    ]
+
+
 def _serialize_note_for_persona(note: Note, owner_name: str, tz_name: str) -> dict[str, Any]:
     owner_norm = " ".join((owner_name or "").strip().lower().split())
     author_norm = " ".join((note.author_or_speaker or "").strip().lower().split())
@@ -241,7 +270,11 @@ def update_user_persona(
     active_notes = list(
         db.execute(
             select(Note)
-            .where(Note.user_id == user.id, Note.deleted_at.is_(None))
+            .where(
+                Note.user_id == user.id,
+                Note.deleted_at.is_(None),
+                Note.persona_status != "skipped",
+            )
             .order_by(Note.created_at.desc())
         ).scalars().all()
     )

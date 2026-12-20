@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterable
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -15,6 +16,7 @@ from app.db import get_db
 from app.deps import get_current_user, require_csrf
 from app.models import Note, User
 from app.services.persona import (
+    list_pending_persona_notes,
     list_persona_revisions,
     persona_bus,
     schedule_persona_update_background,
@@ -38,6 +40,7 @@ class ProfileUpdateRequest(BaseModel):
 def _profile_payload(db: Session, user: User) -> dict:
     uid = str(user.id)
     updating = persona_bus.is_running(uid) or user.about_me_status == "processing"
+    pending_notes = list_pending_persona_notes(db, user.id, user.timezone, limit=20)
     return {
         "email": user.email,
         "name": user.name,
@@ -47,6 +50,8 @@ def _profile_payload(db: Session, user: User) -> dict:
         "about_me_error": user.about_me_error,
         "about_me_model": user.about_me_model,
         "about_me_updating": updating,
+        "pending_persona_notes": pending_notes,
+        "pending_persona_count": len(pending_notes),
         "persona_revisions": list_persona_revisions(db, user.id, user.timezone, limit=12),
         "social_links": user.social_links or [],
         "timezone": user.timezone,
@@ -90,9 +95,13 @@ def update_profile(
 
 
 @router.get("/profile/persona/status")
-def get_persona_status(user: User = Depends(get_current_user)):
+def get_persona_status(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     uid = str(user.id)
     updating = persona_bus.is_running(uid) or user.about_me_status == "processing"
+    pending_count = len(list_pending_persona_notes(db, user.id, user.timezone, limit=50))
     return {
         "updating": updating,
         "status": "processing" if updating else (user.about_me_status or "idle"),
@@ -100,6 +109,59 @@ def get_persona_status(user: User = Depends(get_current_user)):
         "about_me_model": user.about_me_model,
         "about_me_error": user.about_me_error,
         "has_about_me": bool((user.about_me or "").strip()),
+        "pending_count": pending_count,
+    }
+
+
+@router.get("/profile/persona/pending")
+def get_pending_persona_notes(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    items = list_pending_persona_notes(db, user.id, user.timezone, limit=50)
+    return {"items": items, "count": len(items)}
+
+
+@router.post("/profile/persona/notes/{note_id}/approve", status_code=status.HTTP_202_ACCEPTED)
+def approve_note_for_persona(
+    note_id: uuid.UUID,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    note = db.execute(
+        select(Note).where(Note.id == note_id, Note.user_id == user.id, Note.deleted_at.is_(None))
+    ).scalar_one_or_none()
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found.")
+    note.persona_status = "approved"
+    db.commit()
+    started = schedule_persona_update_background(user.id, trigger_note_id=note.id)
+    return {
+        "note_id": str(note.id),
+        "persona_status": "approved",
+        "started": started,
+        "updating": True,
+        "message": "Approved — updating your About Me in the background." if started else "Approved — queued behind active About Me update.",
+    }
+
+
+@router.post("/profile/persona/notes/{note_id}/skip")
+def skip_note_for_persona(
+    note_id: uuid.UUID,
+    user: User = Depends(require_csrf),
+    db: Session = Depends(get_db),
+):
+    note = db.execute(
+        select(Note).where(Note.id == note_id, Note.user_id == user.id, Note.deleted_at.is_(None))
+    ).scalar_one_or_none()
+    if note is None:
+        raise HTTPException(status_code=404, detail="Note not found.")
+    note.persona_status = "skipped"
+    db.commit()
+    return {
+        "note_id": str(note.id),
+        "persona_status": "skipped",
+        "message": "Skipped this note for About Me.",
     }
 
 

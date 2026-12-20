@@ -21,7 +21,9 @@ from app.services.gemini_client import (
     GeminiProvider,
     GeminiUnavailableError,
     RecallAnswerSchema,
+    extract_first_url,
     get_gemini_provider,
+    is_http_url,
 )
 from app.services.recall_analytics import (
     _STOPWORDS as _QUERY_STOPWORDS,
@@ -848,23 +850,42 @@ def answer_recall_query(
                 if excerpt_lines:
                     overview += "\n\n" + "\n".join(excerpt_lines)
             elif metric_label == "notes":
-                overview = f"You saved **{total_n} memory note(s)**{window_phrase}."
+                note_word = "note" if total_n == 1 else "notes"
+                overview = f"You saved **{total_n} memory {note_word}**{window_phrase}."
             else:
+                singular_map = {
+                    "unique movies": ("movie", "movies"),
+                    "unique series": ("series", "series"),
+                    "unique books": ("book", "books"),
+                    "unique podcasts": ("podcast", "podcasts"),
+                    "unique videos": ("video", "videos"),
+                    "unique articles": ("article", "articles"),
+                    "unique items": ("item", "items"),
+                }
+                sing, plur = singular_map.get(metric_label, (metric_label.replace("unique ", ""), metric_label.replace("unique ", "")))
+                item_word = sing if uniq_n == 1 else plur
+                note_word = "note" if total_n == 1 else "notes"
                 parts = [
-                    f"Across **{total_n} matching note(s)**{window_phrase}, you have **{uniq_n} distinct titled {metric_label.replace('unique ', '')}**"
+                    f"Across **{total_n} matching {note_word}**{window_phrase}, you have **{uniq_n} distinct titled {item_word}**"
                 ]
                 if untitled_n > 0:
-                    parts.append(f"plus **{untitled_n} untitled {target_media or 'memory'} note(s)**")
+                    un_word = "note" if untitled_n == 1 else "notes"
+                    parts.append(f"plus **{untitled_n} untitled {target_media or 'memory'} {un_word}**")
                 overview = " ".join(parts) + "."
                 if excl_n > 0:
-                    overview += f" ({excl_n} watchlist/planned note(s) were excluded from your completed count.)"
+                    ex_word = "note was" if excl_n == 1 else "notes were"
+                    overview += f" ({excl_n} watchlist/planned {ex_word} excluded from your completed count.)"
                 if named_items:
-                    listed = ", ".join(
-                        f"{it['title']}" + (f" ({it['note_count']} notes)" if it["note_count"] > 1 else "")
-                        for it in named_items[:15]
-                    )
-                    suffix = f", and {len(named_items) - 15} more" if len(named_items) > 15 else ""
-                    overview += f"\n\nIdentified titles: {listed}{suffix}."
+                    listed_parts: list[str] = []
+                    for it in named_items[:15]:
+                        bit = f"{it['title']}"
+                        if it.get("author_or_speaker"):
+                            bit += f" ({it['author_or_speaker']})"
+                        if it["note_count"] > 1:
+                            bit += f" — {it['note_count']} notes"
+                        listed_parts.append(bit)
+                    suffix = f", and {len(named_items) - 15} more" if len(named_items) - 15 > 0 else ""
+                    overview += f"\n\nIdentified: {', '.join(listed_parts)}{suffix}."
             status_str = "matched"
 
         emit(
@@ -877,6 +898,12 @@ def answer_recall_query(
         notes_map_a = {str(n.id): n for n, _ in confirmed}
         cards_a = []
         for note, verdict in confirmed[:15]:
+            card_src_url = note.source_url or extract_first_url(note.raw_text)
+            cand_src_label = (verdict.item_title or note.source_title or "").strip()
+            if cand_src_label and is_http_url(cand_src_label):
+                if not card_src_url:
+                    card_src_url = cand_src_label
+                cand_src_label = note.source_title if (note.source_title and not is_http_url(note.source_title)) else ""
             cards_a.append(
                 {
                     "note_id": str(note.id),
@@ -885,7 +912,8 @@ def answer_recall_query(
                         note.summary or note.raw_text[:220], notes_map_a, user.timezone
                     ),
                     "author_or_speaker": note.author_or_speaker or "not recorded",
-                    "source_title": verdict.item_title or note.source_title or "not recorded",
+                    "source_title": cand_src_label or "not recorded",
+                    "source_url": card_src_url,
                     "note_type": note.note_type or "not recorded",
                     "saved_at": _format_local_dt(note.created_at, user.timezone),
                     "edited_at": _format_local_dt(note.updated_at, user.timezone) if note.updated_at else None,
@@ -1160,7 +1188,12 @@ def answer_recall_query(
             "original_text": note.raw_text,  # Verbatim original text strictly from DB
             "short_summary": clean_summary,
             "author_or_speaker": note.author_or_speaker or "not recorded",
-            "source_title": note.source_title or "not recorded",
+            "source_title": (
+                note.source_title
+                if (note.source_title and not is_http_url(note.source_title))
+                else "not recorded"
+            ),
+            "source_url": note.source_url or extract_first_url(note.raw_text),
             "note_type": note.note_type or "not recorded",
             "saved_at": _format_local_dt(note.created_at, user.timezone),
             "edited_at": _format_local_dt(note.updated_at, user.timezone) if note.updated_at else None,

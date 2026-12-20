@@ -16,7 +16,7 @@ from app.models import Note, NoteChunk, NoteRevision, RecallHistory, User
 from app.services.backup import newest_verified_backup
 from app.services.chunking import chunk_note_text
 from app.services.enrichment import cleanup_orphan_entities, note_to_dict, sync_note_entities
-from app.services.security import sha256_text
+from app.services.security import sha256_text, validate_http_url
 
 
 class NoteServiceError(Exception):
@@ -35,6 +35,7 @@ def _snapshot_metadata(note: Note) -> dict[str, Any]:
         "author_or_speaker": note.author_or_speaker,
         "source_title": note.source_title,
         "source_type": note.source_type,
+        "source_url": note.source_url,
         "topics": list(note.topics or []),
         "tags": list(note.tags or []),
         "importance": note.importance,
@@ -102,6 +103,13 @@ def create_note_raw(
             if isinstance(val, str) and val.strip():
                 setattr(note, field, val.strip())
                 overrides.append(field)
+        src_url_val = manual_details.get("source_url")
+        if isinstance(src_url_val, str) and src_url_val.strip():
+            try:
+                note.source_url = validate_http_url(src_url_val.strip())
+            except ValueError as exc:
+                raise NoteServiceError(str(exc), 422, "INVALID_SOURCE_URL") from exc
+            overrides.append("source_url")
         nt = manual_details.get("note_type")
         if nt in ("thought", "quote", "podcast-note", "video-note", "idea", "other"):
             note.note_type = nt
@@ -254,6 +262,7 @@ EDITABLE_DETAIL_FIELDS = {
     "author_or_speaker",
     "source_title",
     "source_type",
+    "source_url",
     "topics",
     "tags",
     "importance",
@@ -286,6 +295,16 @@ def edit_note_details(
         if key in ("title", "summary", "author_or_speaker", "source_title", "source_type", "importance_reason"):
             cleaned = val.strip() if isinstance(val, str) and val.strip() else None
             setattr(note, key, cleaned)
+            overrides.add(key)
+            changed = True
+        elif key == "source_url":
+            if isinstance(val, str) and val.strip():
+                try:
+                    note.source_url = validate_http_url(val.strip())
+                except ValueError as exc:
+                    raise NoteServiceError(str(exc), 422, "INVALID_SOURCE_URL") from exc
+            else:
+                note.source_url = None
             overrides.add(key)
             changed = True
         elif key == "note_type":

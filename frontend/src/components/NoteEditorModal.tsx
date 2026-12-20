@@ -31,6 +31,7 @@ export function NoteEditorModal({
   const [author, setAuthor] = useState('');
   const [sourceTitle, setSourceTitle] = useState('');
   const [sourceType, setSourceType] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
   const [topicsText, setTopicsText] = useState('');
   const [importance, setImportance] = useState<string>('3');
   const [isPinned, setIsPinned] = useState(false);
@@ -50,6 +51,7 @@ export function NoteEditorModal({
     setAuthor(n.author_or_speaker || '');
     setSourceTitle(n.source_title || '');
     setSourceType(n.source_type || '');
+    setSourceUrl(n.source_url || '');
     setTopicsText((n.topics || []).join(', '));
     setImportance(n.importance ? String(n.importance) : '3');
     setIsPinned(n.is_pinned);
@@ -121,6 +123,7 @@ export function NoteEditorModal({
         author_or_speaker: author || null,
         source_title: sourceTitle || null,
         source_type: sourceType || null,
+        source_url: sourceUrl || null,
         topics,
         importance: Number(importance) || 3,
         is_pinned: isPinned,
@@ -384,6 +387,16 @@ export function NoteEditorModal({
                     ))}
                   </select>
                 </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">Source link (URL)</label>
+                <input
+                  type="url"
+                  value={sourceUrl}
+                  onChange={(e) => setSourceUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=... or article link"
+                  className="h-9 w-full rounded-xl border border-[#A6E3E9] dark:border-zinc-800 bg-white dark:bg-[#09090B] px-3 text-sm text-[#0F3D40] dark:text-zinc-100 focus:border-[#FF2E63] focus:outline-none"
+                />
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1">Summary</label>

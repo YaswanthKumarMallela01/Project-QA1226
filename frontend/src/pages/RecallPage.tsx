@@ -3,6 +3,7 @@ import {
   BookOpen,
   Clock,
   Edit3,
+  ExternalLink,
   History,
   MessageSquareText,
   RotateCcw,
@@ -518,7 +519,8 @@ export function RecallPage({ user }: RecallPageProps) {
     return (
       <article
         key={`${m.note_id}-${idx}`}
-        className="animate-memory-card surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-6 shadow-[0_10px_28px_-14px_rgba(15,61,64,0.18)] dark:shadow-none space-y-3.5"
+        id={`match-card-${m.note_id}`}
+        className="animate-memory-card surface-card rounded-3xl border border-[#A6E3E9] dark:border-zinc-800 p-6 shadow-[0_10px_28px_-14px_rgba(15,61,64,0.18)] dark:shadow-none space-y-3.5 scroll-mt-24"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -577,6 +579,18 @@ export function RecallPage({ user }: RecallPageProps) {
               Source
             </span>
             <span className="mt-1 block font-bold text-[#0F3D40] dark:text-zinc-100">{m.source_title}</span>
+            {m.source_url && (
+              <a
+                href={m.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-1 inline-flex max-w-full items-center gap-1 text-[11px] font-bold text-[#FF2E63] hover:underline truncate"
+                title={m.source_url}
+              >
+                <ExternalLink className="h-3 w-3 shrink-0" />
+                <span className="truncate">{m.source_url.replace(/^https?:\/\//i, '')}</span>
+              </a>
+            )}
           </div>
           <div className="rounded-2xl bg-[#CBF1F5]/45 px-3.5 py-2.5 border border-[#A6E3E9]/70 dark:bg-[#111115] dark:border-zinc-800">
             <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#0F3D40]/65 dark:text-zinc-400">
@@ -1083,18 +1097,101 @@ export function RecallPage({ user }: RecallPageProps) {
                   </div>
                 </div>
                 {result.analytics.unique_items.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {result.analytics.unique_items.map((it) => (
-                      <span
-                        key={it.title}
-                        className="rounded-full border border-[#A6E3E9] bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#0F3D40] dark:border-zinc-700 dark:bg-[#18181D] dark:text-zinc-200"
-                      >
-                        {it.title}
-                        {it.note_count > 1 && (
-                          <span className="ml-1 text-[#FF2E63] tabular-nums">({it.note_count})</span>
-                        )}
-                      </span>
-                    ))}
+                  <div className="space-y-2.5 pt-1">
+                    {result.analytics.unique_items.map((it) => {
+                      const targetId = it.note_ids?.[0];
+                      return (
+                        <div
+                          key={it.title}
+                          data-testid="analytics-item-card"
+                          className="rounded-2xl border border-[#A6E3E9] bg-white dark:border-zinc-800 dark:bg-[#111115] p-3.5 text-xs space-y-2"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-sm font-extrabold text-[#0F3D40] dark:text-zinc-100">
+                                  {it.title}
+                                </span>
+                                {it.note_type && (
+                                  <span className="rounded-full border border-[#A6E3E9] bg-[#E3FDFD] px-2 py-0.5 text-[10px] font-bold uppercase text-[#0F3D40] dark:border-zinc-700 dark:bg-[#18181D] dark:text-zinc-300">
+                                    {it.note_type}
+                                  </span>
+                                )}
+                                {it.note_count > 1 && (
+                                  <span className="rounded-full bg-[#FF2E63]/12 border border-[#FF2E63]/35 px-2 py-0.5 text-[10px] font-bold text-[#FF2E63] tabular-nums">
+                                    {it.note_count} notes
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-[#0F3D40]/75 dark:text-zinc-400">
+                                {it.author_or_speaker && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <UserCheck className="h-3 w-3 text-[#FF2E63]" />
+                                    {it.author_or_speaker}
+                                  </span>
+                                )}
+                                {it.source_title && it.source_title !== it.title && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <BookOpen className="h-3 w-3 text-[#71C9CE]" />
+                                    {it.source_title}
+                                  </span>
+                                )}
+                                {it.saved_at && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="h-3 w-3" />
+                                    {it.saved_at}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {it.source_url && (
+                                <a
+                                  href={it.source_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#FF2E63]/40 bg-[#FF2E63]/10 px-2.5 text-[11px] font-bold text-[#FF2E63] hover:bg-[#FF2E63] hover:text-white transition"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  Open link
+                                </a>
+                              )}
+                              {targetId && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const el = document.getElementById(`match-card-${targetId}`);
+                                    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                  }}
+                                  className="inline-flex h-7 items-center rounded-lg border border-[#A6E3E9] dark:border-zinc-700 bg-[#E3FDFD] dark:bg-[#18181D] px-2.5 text-[11px] font-bold text-[#0F3D40] dark:text-zinc-200 hover:border-[#FF2E63]/50 hover:text-[#FF2E63] transition"
+                                >
+                                  View note
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {it.summary && (
+                            <p className="text-xs text-[#0F3D40]/85 dark:text-zinc-300 leading-relaxed">
+                              <RichText text={it.summary} inline />
+                            </p>
+                          )}
+
+                          {it.topics && it.topics.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {it.topics.map((tp) => (
+                                <span
+                                  key={tp}
+                                  className="rounded-full border border-[#A6E3E9]/80 bg-[#E3FDFD]/80 px-2 py-0.5 text-[10px] font-semibold text-[#0F3D40] dark:border-zinc-800 dark:bg-[#09090B] dark:text-zinc-400"
+                                >
+                                  #{tp}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

@@ -116,9 +116,15 @@ def build_memory_map(
         note_summary_item = {
             "id": str(n.id),
             "title": n.title or (n.raw_text[:48] + ("..." if len(n.raw_text) > 48 else "")),
+            "summary": n.summary or "",
             "excerpt": n.raw_text[:140] + ("..." if len(n.raw_text) > 140 else ""),
+            "note_type": n.note_type or "thought",
             "author_or_speaker": n.author_or_speaker,
             "source_title": n.source_title,
+            "source_url": n.source_url,
+            "topics": note_topics,
+            "importance": n.importance,
+            "is_pinned": n.is_pinned,
             "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
         }
 
@@ -212,6 +218,7 @@ def build_memory_map(
                 "summary": n.summary,
                 "author_or_speaker": n.author_or_speaker,
                 "source_title": n.source_title,
+                "source_url": n.source_url,
                 "topics": note_topics,
                 "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
                 "updated_at_local": n.updated_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z") if n.updated_at else None,
@@ -345,9 +352,66 @@ def build_memory_map(
                 remapped_links[key] = {"source": s, "target": t, "relation": e["relation"], "label": e["label"]}
         visible_links = list(remapped_links.values())
 
+    # Build clean author-divided sections across all filtered notes (Issue #10)
+    author_bucket_map: dict[str, dict[str, Any]] = {}
+    for n in filtered_notes:
+        a_display = (n.author_or_speaker or "").strip() or "Unattributed / Self"
+        a_key = a_display.lower()
+        if a_key not in author_bucket_map:
+            author_bucket_map[a_key] = {
+                "author": a_display,
+                "is_unattributed": not bool((n.author_or_speaker or "").strip()),
+                "note_count": 0,
+                "sources": set(),
+                "topics": set(),
+                "notes": [],
+            }
+        bucket = author_bucket_map[a_key]
+        bucket["note_count"] += 1
+        if n.source_title and n.source_title.strip():
+            bucket["sources"].add(n.source_title.strip())
+        for t in n.topics or []:
+            if t and t.strip():
+                bucket["topics"].add(t.strip())
+        bucket["notes"].append(
+            {
+                "id": str(n.id),
+                "title": n.title or (n.raw_text[:52] + ("..." if len(n.raw_text) > 52 else "")),
+                "summary": n.summary or "",
+                "raw_text": n.raw_text,
+                "excerpt": n.raw_text[:180] + ("..." if len(n.raw_text) > 180 else ""),
+                "note_type": n.note_type or "thought",
+                "author_or_speaker": n.author_or_speaker,
+                "source_title": n.source_title,
+                "source_type": n.source_type,
+                "source_url": n.source_url,
+                "topics": [t.strip() for t in (n.topics or []) if t and t.strip()],
+                "importance": n.importance,
+                "is_pinned": n.is_pinned,
+                "created_at_local": n.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z"),
+                "updated_at_local": n.updated_at.astimezone(tz).strftime("%Y-%m-%d %H:%M %Z") if n.updated_at else None,
+            }
+        )
+
+    author_groups = sorted(
+        [
+            {
+                "author": b["author"],
+                "is_unattributed": b["is_unattributed"],
+                "note_count": b["note_count"],
+                "sources": sorted(b["sources"]),
+                "topics": sorted(b["topics"]),
+                "notes": b["notes"],
+            }
+            for b in author_bucket_map.values()
+        ],
+        key=lambda g: (1 if g["is_unattributed"] else 0, -g["note_count"], g["author"].lower()),
+    )
+
     return {
         "nodes": visible_nodes,
         "links": visible_links,
+        "author_groups": author_groups,
         "stats": {
             "total_active_notes": len(notes),
             "filtered_notes": len(filtered_notes),

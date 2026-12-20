@@ -19,7 +19,12 @@ from app.db import get_session_factory
 from app.logging_config import log_event
 from app.models import AiUsageDaily, Entity, Note, NoteChunk, NoteEntity, User
 from app.services.chunking import chunk_note_text
-from app.services.gemini_client import GeminiProvider, GeminiUnavailableError, get_gemini_provider
+from app.services.gemini_client import (
+    GeminiProvider,
+    GeminiUnavailableError,
+    get_gemini_provider,
+    sanitize_extraction,
+)
 
 logger = logging.getLogger("qa1226.enrichment")
 
@@ -227,6 +232,8 @@ def note_to_dict(note: Note, tz_name: str = "UTC") -> dict[str, Any]:
         "author_or_speaker": note.author_or_speaker,
         "source_title": note.source_title,
         "source_type": note.source_type,
+        "source_url": note.source_url,
+        "persona_status": getattr(note, "persona_status", "pending") or "pending",
         "topics": note.topics or [],
         "tags": note.tags or [],
         "importance": note.importance,
@@ -442,7 +449,8 @@ def enrich_note(
                 )
 
             ext_t0 = time.monotonic()
-            extracted = gem.extract_note_metadata_stream(note.raw_text, on_event=on_model_event)
+            raw_extracted = gem.extract_note_metadata_stream(note.raw_text, on_event=on_model_event)
+            extracted = sanitize_extraction(raw_extracted, raw_text=note.raw_text)
             ext_ms = int((time.monotonic() - ext_t0) * 1000)
             overrides = set(note.manual_overrides or [])
 
@@ -458,6 +466,8 @@ def enrich_note(
                 note.source_title = extracted.source_title
             if "source_type" not in overrides:
                 note.source_type = extracted.source_type
+            if "source_url" not in overrides:
+                note.source_url = extracted.source_url
             if "topics" not in overrides:
                 note.topics = extracted.topics
             if "tags" not in overrides:
@@ -561,21 +571,13 @@ def run_enrichment_background(note_id: uuid.UUID, skip_extraction: bool = False)
         return
     factory = get_session_factory()
     db = factory()
-    completed_user_id: uuid.UUID | None = None
     try:
-        note = enrich_note(db, note_id, emit_progress=True, skip_extraction=skip_extraction)
-        if note.enrichment_status == "completed":
-            completed_user_id = note.user_id
+        enrich_note(db, note_id, emit_progress=True, skip_extraction=skip_extraction)
     except Exception as exc:
         log_event(logger, logging.ERROR, "Unexpected enrichment background error", note_id=nid, error=str(exc))
     finally:
         progress_bus.release_run(nid)
         db.close()
-
-    if completed_user_id is not None:
-        from app.services.persona import schedule_persona_update_background
-
-        schedule_persona_update_background(completed_user_id, trigger_note_id=note_id)
 
 
 def retry_pending_enrichments(limit: int = 10) -> int:

@@ -27,6 +27,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
   const location = useLocation();
   const [loggingOut, setLoggingOut] = useState(false);
   const [personaUpdating, setPersonaUpdating] = useState(false);
+  const [pendingPersonaCount, setPendingPersonaCount] = useState(0);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [aiQueue, setAiQueue] = useState<AIQueueStatus | null>(null);
   const { isDark, toggleTheme } = useTheme();
@@ -88,6 +89,7 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
         .then((res) => {
           if (!active) return;
           setPersonaUpdating(res.updating);
+          setPendingPersonaCount(res.pending_count ?? 0);
           if (timerId) window.clearTimeout(timerId);
           timerId = window.setTimeout(pollPersonaStatus, res.updating ? 1800 : 12000);
         })
@@ -99,7 +101,6 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
     };
 
     const handleActivityEvent = () => {
-      setPersonaUpdating(true);
       if (timerId) window.clearTimeout(timerId);
       timerId = window.setTimeout(pollPersonaStatus, 250);
     };
@@ -206,6 +207,14 @@ export function Layout({ user, stats, onLogout, children }: LayoutProps) {
                     >
                       <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#FF2E63] opacity-80" />
                       <span className="relative inline-flex h-2 w-2 rounded-full bg-[#FF2E63]" />
+                    </span>
+                  ) : item.to === '/profile' && pendingPersonaCount > 0 ? (
+                    <span
+                      data-testid="profile-pending-badge"
+                      title={`${pendingPersonaCount} note(s) waiting for About Me approval`}
+                      className="ml-0.5 rounded-full bg-[#FF2E63] px-1.5 py-0.2 text-[10px] font-bold text-white tabular-nums"
+                    >
+                      {pendingPersonaCount}
                     </span>
                   ) : (
                     active && <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-[#FF2E63]" />

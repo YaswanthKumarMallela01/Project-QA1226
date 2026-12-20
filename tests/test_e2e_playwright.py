@@ -195,10 +195,13 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             assert "dark" not in (page2.locator("html").get_attribute("class") or "")
             page2.close()
 
-            # 5. Memory Map & Profile verification
+            # 5. Memory Map (By Author default + stationary graph views) & Profile verification
             page.get_by_role("link", name="Memory Map").click()
             page.get_by_role("heading", name="Memory Map").wait_for(state="visible", timeout=5000)
-            for ctrl in ("Smart Overview", "Topics Atlas", "Full Network", "Clean · 24"):
+            page.get_by_test_id("memory-map-authors-view").wait_for(state="visible", timeout=5000)
+            page.get_by_test_id("author-group-card").first.wait_for(state="visible", timeout=5000)
+            page.get_by_role("button", name="Smart Overview").click()
+            for ctrl in ("By Author", "Smart Overview", "Topics Atlas", "Full Network", "Clean · 24"):
                 page.get_by_role("button", name=ctrl).wait_for(state="visible", timeout=5000)
             page.get_by_test_id("toggle-topic-hubs").click()
             assert page.get_by_test_id("toggle-topic-hubs").get_attribute("aria-pressed") == "true"
@@ -245,6 +248,11 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             first_person_card = page.locator("article[data-testid='memory-card']", has_text="i think daily walks boost my focus")
             first_person_card.wait_for(state="visible", timeout=10000)
             assert "E2E Owner" in first_person_card.inner_text()
+            page.get_by_test_id("persona-approval-bar").first.wait_for(state="visible", timeout=5000)
+            page.get_by_test_id("persona-approval-bar").first.get_by_role("button", name="Update About Me").wait_for(
+                state="visible", timeout=5000
+            )
+            page.get_by_test_id("persona-approval-bar").first.get_by_role("button", name="Skip").click()
             done_bg = page.evaluate(
                 "() => { const badge = Array.from(document.querySelectorAll('[data-testid=\"rag-pipeline\"] span')).find(el => el.textContent && el.textContent.trim() === 'Done'); return badge ? getComputedStyle(badge).backgroundColor : ''; }"
             )
@@ -333,7 +341,8 @@ def test_playwright_e2e_smoke_journey(db_session, recording_mailer):
             assert "4" in analytics_box.inner_text()
             answer_section = analytics_box.locator("..")
             assert "**" not in answer_section.inner_text()
-            answer_section.locator("strong", has_text="4 memory note(s)").wait_for(state="visible", timeout=5000)
+            answer_section.locator("strong", has_text="4 memory notes").wait_for(state="visible", timeout=5000)
+            analytics_box.get_by_test_id("analytics-item-card").first.wait_for(state="visible", timeout=5000)
 
             # Literal word counting query renders bold metrics & bulleted list items (zero raw **)
             page.get_by_placeholder("Search or ask about a thought, quote, or podcast...").fill(

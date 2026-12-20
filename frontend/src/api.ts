@@ -240,6 +240,7 @@ export const api = {
       author_or_speaker?: string | null;
       source_title?: string | null;
       source_type?: string | null;
+      source_url?: string | null;
       topics?: string[];
       tags?: string[];
       importance?: number | null;
@@ -442,6 +443,28 @@ export const api = {
 
   rebuildPersona(): Promise<{ started: boolean; updating: boolean; message: string }> {
     return apiFetch('/api/profile/persona/rebuild', {
+      method: 'POST',
+    });
+  },
+
+  approvePersonaNote(noteId: string): Promise<{
+    note_id: string;
+    persona_status: 'approved';
+    started: boolean;
+    updating: boolean;
+    message: string;
+  }> {
+    return apiFetch(`/api/profile/persona/notes/${noteId}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  skipPersonaNote(noteId: string): Promise<{
+    note_id: string;
+    persona_status: 'skipped';
+    message: string;
+  }> {
+    return apiFetch(`/api/profile/persona/notes/${noteId}/skip`, {
       method: 'POST',
     });
   },

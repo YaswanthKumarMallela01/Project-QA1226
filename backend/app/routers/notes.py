@@ -41,6 +41,7 @@ class ManualDetailsInput(BaseModel):
     author_or_speaker: str | None = None
     source_title: str | None = None
     source_type: str | None = None
+    source_url: str | None = None
     topics: list[str] | None = None
     importance: int | None = Field(default=None, ge=1, le=5)
 
@@ -64,6 +65,7 @@ class EditNoteDetailsRequest(BaseModel):
     author_or_speaker: str | None = None
     source_title: str | None = None
     source_type: str | None = None
+    source_url: str | None = None
     topics: list[str] | None = None
     tags: list[str] | None = None
     importance: int | None = None

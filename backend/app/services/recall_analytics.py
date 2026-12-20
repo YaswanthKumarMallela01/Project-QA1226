@@ -20,6 +20,8 @@ from app.services.gemini_client import (
     GeminiProvider,
     GeminiUnavailableError,
     canonical_source_type,
+    extract_first_url,
+    is_http_url,
 )
 
 logger = logging.getLogger("qa1226.recall_analytics")
@@ -592,8 +594,20 @@ def verify_and_aggregate_analytics(
             continue
 
         confirmed.append((note, verdict))
-        raw_item_title = (verdict.item_title or note.source_title or "").strip()
-        if is_generic_note_count or (not target_media and not raw_item_title):
+        detected_url = note.source_url or extract_first_url(note.raw_text)
+        cand_verdict_title = (verdict.item_title or "").strip()
+        if cand_verdict_title and is_http_url(cand_verdict_title):
+            if not detected_url:
+                detected_url = cand_verdict_title
+            cand_verdict_title = ""
+        cand_source_title = (note.source_title or "").strip()
+        if cand_source_title and is_http_url(cand_source_title):
+            if not detected_url:
+                detected_url = cand_source_title
+            cand_source_title = ""
+
+        raw_item_title = cand_verdict_title or cand_source_title
+        if is_generic_note_count or not raw_item_title:
             raw_item_title = (note.title or note.raw_text[:48]).strip()
         if raw_item_title:
             norm_key = " ".join(raw_item_title.lower().split())
@@ -602,7 +616,22 @@ def verify_and_aggregate_analytics(
                     "title": raw_item_title,
                     "note_count": 0,
                     "note_ids": [],
+                    "author_or_speaker": note.author_or_speaker,
+                    "source_title": cand_source_title or None,
+                    "source_url": detected_url,
+                    "note_type": note.note_type or "thought",
+                    "summary": (note.summary or note.raw_text[:180]).strip(),
+                    "saved_at": format_dt(note.created_at, user.timezone),
+                    "topics": list(note.topics or [])[:4],
+                    "importance": note.importance,
                 }
+            else:
+                if not unique_items[norm_key].get("source_url") and detected_url:
+                    unique_items[norm_key]["source_url"] = detected_url
+                if not unique_items[norm_key].get("author_or_speaker") and note.author_or_speaker:
+                    unique_items[norm_key]["author_or_speaker"] = note.author_or_speaker
+                if not unique_items[norm_key].get("source_title") and cand_source_title:
+                    unique_items[norm_key]["source_title"] = cand_source_title
             unique_items[norm_key]["note_count"] += 1
             unique_items[norm_key]["note_ids"].append(str(note.id))
         else:

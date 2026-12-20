@@ -214,9 +214,9 @@ async def stream_persona_progress(
                         "about_me_model": snapshot_model,
                         "revisions": revs,
                         "detail": (
-                            "Cinematic portrait loaded from PostgreSQL."
+                            "About Me loaded from PostgreSQL."
                             if snapshot_bio
-                            else "Ready to synthesize your cinematic About Me from captured notes."
+                            else "Ready to write your simple first-person About Me from captured notes."
                         ),
                     },
                 )

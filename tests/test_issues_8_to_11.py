@@ -14,7 +14,7 @@ from app.services.gemini_client import (
 )
 from app.services.map import build_memory_map
 from app.services.notes import create_note_raw, edit_note_details
-from app.services.persona import persona_bus, update_user_persona
+from app.services.persona import _ensure_owner_name_included, persona_bus, update_user_persona
 from app.services.retrieval import answer_recall_query
 from app.services.security import hash_password
 from tests.test_capture_recall_edit_digest import FakeGeminiProvider
@@ -97,6 +97,18 @@ def test_persona_manual_approve_skip_and_first_person_prompt(db_session):
     )
     assert "FIRST-PERSON" in sys_prompt
     assert "NEVER write in third person" in sys_prompt
+    assert "cinematic" not in sys_prompt.lower()
+    assert "VERY SIMPLE" in sys_prompt
+    assert "Yaswanth" in sys_prompt
+    assert "DO NOT start every sentence with 'I'" in sys_prompt
+
+    # Deterministic name safeguard: prepends if omitted, leaves intact if already present
+    assert _ensure_owner_name_included("Lately my focus is calm coding.", "Yaswanth Kumar Mallela") == (
+        "My name is Yaswanth Kumar Mallela.\n\nLately my focus is calm coding."
+    )
+    assert _ensure_owner_name_included("Hi, I'm Yaswanth and I enjoy coding.", "Yaswanth Kumar Mallela") == (
+        "Hi, I'm Yaswanth and I enjoy coding."
+    )
 
     user = User(
         email="approve@example.com",

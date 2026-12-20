@@ -42,16 +42,16 @@ function makeIdleStages(hasAboutMe: boolean, modelName?: string | null): Record<
       'Analyzing memory': { status: 'completed', detail: 'First-person thoughts separated from external quotes.' },
       'Synthesizing persona': {
         status: 'completed',
-        detail: `Cinematic portrait crafted via ${modelName || 'gemma4:latest'}.`,
+        detail: `Simple first-person About Me written via ${modelName || 'gemma4:latest'}.`,
       },
-      'Saving portrait': { status: 'completed', detail: 'Read-only portrait & immutable revision stored in PostgreSQL.' },
+      'Saving portrait': { status: 'completed', detail: 'Read-only About Me & revision history stored in PostgreSQL.' },
     };
   }
   return {
     'Loading baseline': { status: 'waiting', detail: 'Waiting for your notes or manual rebuild.' },
     'Analyzing memory': { status: 'waiting', detail: 'Separating personal reflections from quoted sources.' },
-    'Synthesizing persona': { status: 'waiting', detail: 'Crafting cinematic About Me via Gemma 4.' },
-    'Saving portrait': { status: 'waiting', detail: 'Saving read-only portrait & revision history.' },
+    'Synthesizing persona': { status: 'waiting', detail: 'Writing a simple About Me via Gemma 4.' },
+    'Saving portrait': { status: 'waiting', detail: 'Saving read-only About Me & revision history.' },
   };
 }
 
@@ -429,7 +429,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
                   Profile &amp; Living Persona
                 </h1>
                 <p className="text-xs text-[#0F3D40]/75 dark:text-zinc-400">
-                  Approve or skip newly captured notes below to evolve your first-person &ldquo;I / my&rdquo; About Me portrait.
+                  Approve or skip newly captured notes below to keep your simple, first-person About Me up to date.
                 </p>
               </div>
             </div>
@@ -453,7 +453,7 @@ export function ProfilePage({ onProfileUpdated }: ProfilePageProps) {
             </div>
           )}
 
-          {/* Cinematic AI-Synthesized Read-Only About Me Dossier */}
+          {/* Simple AI-Synthesized Read-Only About Me */}
           <section
             id="profile-about"
             data-testid="profile-about-card"

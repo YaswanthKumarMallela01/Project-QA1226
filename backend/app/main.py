@@ -82,6 +82,13 @@ def create_app() -> FastAPI:
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def serve_favicon():
+        icon_file = dist_dir / "favicon.svg"
+        if icon_file.exists():
+            return FileResponse(str(icon_file), media_type="image/svg+xml")
+        raise HTTPException(status_code=404, detail="Favicon not found")
+
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):
         if full_path.startswith("api/") or full_path.startswith("internal/") or full_path == "health":

@@ -201,6 +201,19 @@ def list_pending_persona_notes(db: Session, user_id: uuid.UUID, tz_name: str, li
     ]
 
 
+def _ensure_owner_name_included(text: str, owner_name: str) -> str:
+    """Guarantee the user's name appears naturally at least once in About Me."""
+    cleaned_bio = (text or "").strip()
+    clean_name = " ".join((owner_name or "").strip().split())
+    if not cleaned_bio or not clean_name:
+        return cleaned_bio
+    low_bio = cleaned_bio.lower()
+    first_token = clean_name.split()[0].lower()
+    if clean_name.lower() in low_bio or (len(first_token) >= 2 and first_token in low_bio):
+        return cleaned_bio
+    return f"My name is {clean_name}.\n\n{cleaned_bio}"
+
+
 def _serialize_note_for_persona(note: Note, owner_name: str, tz_name: str) -> dict[str, Any]:
     owner_norm = " ".join((owner_name or "").strip().lower().split())
     author_norm = " ".join((note.author_or_speaker or "").strip().lower().split())
@@ -385,7 +398,7 @@ def update_user_persona(
             is_delta = False
         elif phase == "generating" and last_phase_logged != "generating":
             last_phase_logged = "generating"
-            trace_msg = f"[{active_provider}] Writing cinematic About Me JSON stream..."
+            trace_msg = f"[{active_provider}] Writing simple first-person About Me stream..."
             is_delta = False
         elif phase == "done":
             last_phase_logged = "done"
@@ -431,14 +444,14 @@ def update_user_persona(
         )
         synth_ms = int((time.monotonic() - synth_t0) * 1000)
 
-        new_bio = (result.about_me or "").strip()
+        new_bio = _ensure_owner_name_included((result.about_me or "").strip(), user.name or "")
         if not new_bio:
             raise GeminiUnavailableError("Gemma 4 returned an empty About Me portrait.")
 
         emit(
             current_stage,
             "completed",
-            result.evolution_summary or f"Cinematic portrait updated in {round(synth_ms / 1000, 1)}s.",
+            result.evolution_summary or f"About Me updated in {round(synth_ms / 1000, 1)}s.",
             trace_line=f"[schema] Validated PersonaSynthesisSchema in {synth_ms}ms ({len(new_bio)} chars)",
             stage_ms=synth_ms,
         )
